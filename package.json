@@ -1,0 +1,53 @@
+{
+  "name": "@franzai/shopkit",
+  "version": "0.2.0-beta.1",
+  "description": "Functional TypeScript building blocks for small online shops: money, VAT, carts, vouchers, orders, FranzPay play-money payments, bank transfer, storage, HTTP, catalog, inventory, search, mail, jobs, accounting, AI tools. No UI, zero runtime dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/franzenzenhofer/shopkit.git"
+  },
+  "homepage": "https://github.com/franzenzenhofer/shopkit#readme",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "shopkit": "dist-cli/cli/shopkit.js"
+  },
+  "files": [
+    "dist",
+    "dist-cli",
+    "docs",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./*": {
+      "types": "./dist/*/index.d.ts",
+      "import": "./dist/*/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run --maxWorkers=4",
+    "build": "node scripts/gen-index.mjs && node scripts/clean-dist.mjs && tsc -p tsconfig.build.json && tsc -p tsconfig.cli.json",
+    "gates": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "pack:kit": "npm run gates && npm pack"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "eslint": "10.17.0",
+    "miniflare": "5.20261210.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "4.1.12"
+  }
+}

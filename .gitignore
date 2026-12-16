@@ -1,0 +1,16 @@
+node_modules
+.wrangler
+.wrangler-dist
+.dev.vars
+trash
+.claude
+*.log
+node_modules
+dist
+*.tgz
+trash
+.env*
+dist-cli
+.release-denylist
+dist-cli
+.claude-state.md
