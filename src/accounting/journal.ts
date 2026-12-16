@@ -1,4 +1,6 @@
 import { AUSTRIAN_EXAMPLE_CHART, type ChartOfAccounts } from "./chart.ts";
+import { fail } from "../errors/index.ts";
+import { assertCents } from "../money/index.ts";
 import { formatCents, type CsvCell } from "./csv.ts";
 
 export interface JournalLine {
@@ -45,17 +47,30 @@ export interface Posting {
 const vatCodeOf = (chart: ChartOfAccounts, rateBp: number): string => chart.vatCodes[rateBp] ?? String(rateBp / 100);
 
 const rowOf = (chart: ChartOfAccounts, doc: JournalDocument, line: JournalLine): JournalRow => {
-  const category = chart.revenue[line.category] === undefined ? chart.fallbackCategory : line.category;
+  const category = Object.hasOwn(chart.revenue, line.category) ? line.category : chart.fallbackCategory;
   const vat = Math.abs(line.vat);
   return { date: doc.date, document: doc.number, account: chart.clearing, contraAccount: chart.revenue[category] ?? "",
     side: doc.kind === "invoice" ? "S" : "H", net: Math.abs(line.net), vat, gross: Math.abs(line.gross),
     vatCode: vatCodeOf(chart, line.vatRateBp), vatAccount: vat === 0 ? "" : chart.vat, text: doc.text };
 };
 
+const checkLine = (doc: JournalDocument, line: JournalLine): void => {
+  const min = -Number.MAX_SAFE_INTEGER;
+  const [net, vat, gross] = [line.net, line.vat, line.gross]
+    .map((value, index) => assertCents(value, `${doc.number} ${["net", "vat", "gross"][index]}`, { min }));
+  if (Math.abs(net ?? 0) + Math.abs(vat ?? 0) !== Math.abs(gross ?? 0)) {
+    fail({ code: "journal_line_unbalanced", message: `Line of ${doc.number}: net ${line.net} + vat ${line.vat} is not gross ${line.gross}.`,
+      fix: "Split each line with splitGross so net + vat equals gross exactly." });
+  }
+};
+
 /** Turns invoices and credit notes into booking rows, one per non-empty line, in document order. */
 export const buildJournal = (documents: readonly JournalDocument[],
   chart: ChartOfAccounts = AUSTRIAN_EXAMPLE_CHART): readonly JournalRow[] =>
-  documents.flatMap((doc) => doc.lines.filter((line) => line.gross !== 0).map((line) => rowOf(chart, doc, line)));
+  documents.flatMap((doc) => doc.lines.map((line) => {
+    checkLine(doc, line);
+    return line;
+  }).filter((line) => line.gross !== 0).map((line) => rowOf(chart, doc, line)));
 
 /** Expands booking rows into debit/credit postings per account. Debits and credits of every document are equal. */
 export const journalPostings = (rows: readonly JournalRow[]): readonly Posting[] =>

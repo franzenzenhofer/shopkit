@@ -5,6 +5,21 @@ import { isKitError } from "../src/errors/index.ts";
 const account = { iban: "AT611904300234573201", bic: "BKAUATWW", holder: "Example Shop GmbH" };
 const NOW = 1_800_000_000_000;
 
+const code = (run: () => unknown): string => {
+  try { run(); } catch (error) { return isKitError(error) ? error.code : "other"; }
+  return "none";
+};
+
+describe("bad numbers", () => {
+  it("rejects unsafe amounts and a non-finite clock", () => {
+    expect(code(() => matchTransfer(1e21, 1e21))).toBe("transfer_bad_amount");
+    expect(code(() => matchTransfer(2 ** 53, 2 ** 53))).toBe("transfer_bad_amount");
+    expect(code(() => bankInstructions({ ...account, amount: 100, reference: "R", dueDays: 1, now: Number.NaN })))
+      .toBe("transfer_bad_time");
+    expect(code(() => isOverdue(NOW, Number.NaN))).toBe("transfer_bad_time");
+  });
+});
+
 describe("transferReference", () => {
   it("normalises and prefixes", () => {
     expect(transferReference("1042")).toBe("ORDER-1042");
@@ -19,6 +34,10 @@ describe("transferReference", () => {
 
 describe("bankInstructions", () => {
   it("computes the due moment", () => {
+    expect(code(() => bankInstructions({ ...account, iban: "AT611904300234573202", amount: 1, reference: "R", dueDays: 1, now: NOW })))
+      .toBe("transfer_bad_iban");
+    expect(code(() => bankInstructions({ ...account, bic: "BK1", amount: 1, reference: "R", dueDays: 1, now: NOW })))
+      .toBe("transfer_bad_bic");
     const result = bankInstructions({ ...account, amount: 4500, reference: "ORDER-1", dueDays: 14, now: NOW });
     expect(result.dueAt).toBe(NOW + 14 * 86_400_000);
     expect(result.amount).toBe(4500);

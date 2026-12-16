@@ -60,7 +60,7 @@ export interface VoucherSummary {
 const DAY_MS = 86_400_000;
 
 const requireAmount = (amount: number, field: string): void => {
-  if (!Number.isInteger(amount) || amount < 1) {
+  if (!Number.isSafeInteger(amount) || amount < 1) {
     fail({ code: "invalid_amount", message: `${field} ${String(amount)} is not a positive whole number of cents.`,
       fix: "Pass integer cents of 1 or more, for example 2500 for 25.00." });
   }
@@ -94,7 +94,15 @@ export const issueVoucher = (options: IssueOptions): VoucherResult => {
 const refuse = (voucher: Voucher, code: string, message: string, fix: string): never =>
   fail({ status: 409, code, message: `Voucher ${voucher.code} ${message}`, fix, details: { code: voucher.code } });
 
+const requireClock = (now: number): void => {
+  if (!Number.isFinite(now)) {
+    fail({ code: "invalid_time", message: `now ${String(now)} is not a finite timestamp.`,
+      fix: "Pass the current time in milliseconds, for example Date.now()." });
+  }
+};
+
 const requireUsable = (voucher: Voucher, now: number): void => {
+  requireClock(now);
   const status = effectiveStatus(voucher, now);
   if (status === "void") refuse(voucher, "voucher_void", "was voided and cannot be used.", "Issue a new voucher.");
   if (status === "expired") refuse(voucher, "voucher_expired", "has expired.", "Issue a new voucher.");
@@ -128,7 +136,8 @@ export const voidVoucher = (voucher: Voucher, now: number, reason = ""): Voucher
 export const refundToVoucher = (voucher: Voucher, amount: number, now: number, reference = ""): VoucherResult => {
   requireAmount(amount, "Amount");
   if (voucher.status === "void") refuse(voucher, "voucher_void", "was voided and cannot take a refund.", "Issue a new voucher.");
-  if (effectiveStatus(voucher, now) === "expired") {
+  requireClock(now);
+  if (effectiveStatus(voucher, now) === "expired" || (voucher.expiresAt !== null && voucher.expiresAt <= now)) {
     refuse(voucher, "voucher_expired", "has expired and cannot take a refund.", "Issue a new voucher for the refund.");
   }
   if (voucher.balance + amount > voucher.initial) {

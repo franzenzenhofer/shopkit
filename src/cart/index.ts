@@ -85,6 +85,7 @@ const replaceLine = (cart: Cart, line: CartLine): Cart => ({
 /** Adds `quantity` (default 1) of an item. An item that is already in the cart gets its quantity increased. */
 export const addItem = (cart: Cart, item: CartItemInput, quantity = 1, options: CartOptions = {}): Cart => {
   checkItem(item);
+  checkQuantity(item.id, quantity, {});
   const existing = findLine(cart, item.id);
   checkQuantity(item.id, (existing?.quantity ?? 0) + quantity, options);
   if (existing !== undefined) {

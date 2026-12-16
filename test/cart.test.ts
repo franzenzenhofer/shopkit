@@ -107,6 +107,12 @@ describe("cartTotals", () => {
     expect(totals.byRate.map((rate) => rate.rateBp)).toEqual([1000, 2000]);
   });
 
+  it("addItem rejects a negative or zero quantity even when the line exists", () => {
+    const cart = addItem(emptyCart(), tee, 3);
+    expect(codeOf(() => addItem(cart, tee, -1))).toBe("cart_invalid_quantity");
+    expect(codeOf(() => addItem(cart, tee, 0))).toBe("cart_invalid_quantity");
+  });
+
   it("taxRateOf wins over line rateBp; no rate means 0", () => {
     const cart = addItem(emptyCart(), { id: "x", name: "X", unitPrice: 1200 });
     expect(cartTotals(cart).vat).toBe(0);

@@ -50,7 +50,11 @@ export const assertCents = (value: unknown, label: string, range: CentsRange = {
 export const toCents = (amount: number): Cents => {
   if (!Number.isFinite(amount)) return fail({ code: "money_not_cents", message: `Cannot convert ${String(amount)} to cents.`,
     fix: "Pass a finite number." });
-  return Math.round(amount * CENTS_PER_UNIT);
+  const scaled = amount * CENTS_PER_UNIT;
+  const rounded = Math.sign(scaled) * Math.round(Math.abs(scaled));
+  if (!Number.isSafeInteger(rounded)) return fail({ code: "money_not_cents", message: `${String(amount)} is too large to be cents.`,
+    fix: "Pass an amount below 90 trillion." });
+  return rounded === 0 ? 0 : rounded;
 };
 
 /** 1250 -> 12.5. For display maths only, never for storing money. */
@@ -110,7 +114,7 @@ export const allocate = (total: Cents, weights: readonly number[]): readonly Cen
   order.slice(0, leftover).forEach(({ index }) => {
     parts[index] = (parts[index] ?? 0n) + 1n;
   });
-  return parts.map((part) => (total < 0 ? -Number(part) : Number(part)));
+  return parts.map((part) => (total < 0 && part !== 0n ? -Number(part) : Number(part)));
 };
 
 /** "1.234,56 EUR": cents formatted for a locale with the currency label after the number. Negative gets a "-". */
@@ -176,5 +180,5 @@ export const parseMoney = (text: string, options: ParseMoneyOptions = {}): Cents
   if (frac !== "" && !/^\d{1,2}$/.test(frac)) return invalidAmount(text, "use 1 or 2 decimals");
   const cents = Number(whole) * CENTS_PER_UNIT + Number(frac.padEnd(MAX_DECIMALS, "0"));
   if (!Number.isSafeInteger(cents)) return invalidAmount(text, "the amount is too large");
-  return negative ? -cents : cents;
+  return negative && cents !== 0 ? -cents : cents;
 };

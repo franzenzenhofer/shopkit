@@ -5,6 +5,26 @@ import {
   toCents,
 } from "../src/money/index.ts";
 
+describe("toCents and parseMoney edges", () => {
+  it("toCents rounds half away from zero, never returns -0, refuses unsafe results", () => {
+    expect(toCents(-0.125)).toBe(-13);
+    expect(toCents(0.125)).toBe(13);
+    expect(Object.is(toCents(-0.001), -0)).toBe(false);
+    expect(codeOf(() => toCents(1e20))).toBe("money_not_cents");
+  });
+  it("parseMoney of -0 is 0, not -0", () => {
+    expect(Object.is(parseMoney("-0", { allowNegative: true }), -0)).toBe(false);
+  });
+});
+
+describe("negative zero", () => {
+  it("allocate never returns -0 for a negative total", () => {
+    const parts = allocate(-5, [1, 0]);
+    expect(parts.map((part) => Object.is(part, -0))).toEqual([false, false]);
+    expect(parts).toEqual([-5, 0]);
+  });
+});
+
 const codeOf = (run: () => unknown): string => {
   try {
     run();

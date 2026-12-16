@@ -21,6 +21,10 @@ export const sha256Hex = async (input: string | Uint8Array): Promise<string> =>
 
 /** HMAC-SHA256 of a message under a secret (both UTF-8 text or bytes) as lower-case hex. */
 export const hmacSha256Hex = async (secret: string | Uint8Array, message: string | Uint8Array): Promise<string> => {
+  if (secret.length === 0) {
+    return fail({ code: "crypto_empty_secret", message: "The secret is empty.",
+      fix: "Pass a long random secret from your environment, for example randomToken(32)." });
+  }
   const key = await crypto.subtle.importKey("raw", toBytes(secret) as BufferSource, { name: "HMAC", hash: "SHA-256" },
     false, ["sign"]);
   return bytesToHex(new Uint8Array(await crypto.subtle.sign("HMAC", key, toBytes(message) as BufferSource)));
@@ -31,7 +35,7 @@ export const hmacSha256Hex = async (secret: string | Uint8Array, message: string
  * returns false at once (lengths are not secret for hex digests and tokens).
  */
 export const safeEqual = (a: string, b: string): boolean => {
-  if (a.length !== b.length) return false;
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;

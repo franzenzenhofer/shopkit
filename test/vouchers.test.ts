@@ -15,6 +15,25 @@ const codeOf = (fn: () => unknown): string => {
 const fresh = (extra: { validityDays?: number } = { validityDays: 30 }): Voucher =>
   issueVoucher({ amount: 5000, currency: "EUR", now: NOW, code: "GIFT-AAAA", ...extra }).voucher;
 
+describe("expiry and size edges", () => {
+  it("a fully redeemed voucher past its expiry takes no refund", () => {
+    const voucher = fresh({ validityDays: 1 });
+    const empty = redeem(voucher, 5000, NOW).voucher;
+    expect(codeOf(() => refundToVoucher(empty, 100, NOW + 2 * DAY))).toBe("voucher_expired");
+  });
+  it("refuses amounts beyond the safe integer range", () => {
+    expect(codeOf(() => issueVoucher({ amount: 1e21, currency: "EUR", now: NOW }))).toBe("invalid_amount");
+    expect(codeOf(() => issueVoucher({ amount: 100, currency: "EUR", now: NOW, validityDays: 1e300 }))).toBe("invalid_amount");
+  });
+});
+
+describe("invalid clock", () => {
+  it("a NaN now cannot bypass expiry", () => {
+    const voucher = fresh({ validityDays: 1 });
+    expect(codeOf(() => redeem(voucher, 100, Number.NaN))).toBe("invalid_time");
+  });
+});
+
 describe("issueVoucher", () => {
   it("issues an active voucher with an event", () => {
     const { voucher, event } = issueVoucher({ amount: 2500, currency: "EUR", now: NOW, validityDays: 365,

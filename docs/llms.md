@@ -144,6 +144,132 @@ cartTotals(cart).gross; // 7497
 
 ---
 
+## Module `catalog` (import from `@franzai/shopkit/catalog`)
+
+## catalog
+
+Products with options (size, colour), one SKU and one price per variant, sale prices and price lists with validity,
+availability windows and validation. Plain data in, plain data out; the result of `priceOf` goes straight into the
+`cart` module. Prices are gross cents (`money`), VAT is a rate in basis points (`tax`). Times are epoch milliseconds.
+
+```ts
+import { variantsOf, priceOf } from "@franzai/shopkit/catalog";
+import { addItem, emptyCart } from "@franzai/shopkit/cart";
+
+const shirt = { slug: "linen-shirt", name: "Linen Shirt", price: 5990, rateBp: 2000, active: true,
+  options: [{ name: "size", values: ["S", "M"] }] };
+variantsOf(shirt).map((v) => v.sku); // ["LINEN-SHIRT-S", "LINEN-SHIRT-M"]
+const cart = addItem(emptyCart(), priceOf(shirt, "LINEN-SHIRT-M", { now: Date.now() }));
+```
+
+### Exports
+
+- `skuFor(slug, optionValues?)` - `skuFor("tee", ["M", "Red"])` is `"TEE-M-RED"`. Accents are folded, other characters
+  become `-`. Throws `catalog_invalid_sku_part` for a part without letters or digits.
+- `variantsOf(product)` - every combination of the options (first option changes slowest), each
+  `{ id, sku, options, price, active }`. The id is the SKU. No options: one variant.
+- `findVariant(product, variantId)` - the variant or `undefined`.
+- `priceOf(product, variantId, { priceList?, now? })` - `{ id, sku, name, unitPrice, rateBp, basePrice, source }`; it
+  fits the cart's `CartItemInput`. Order: variant price, replaced by the entry of the requested list, then lowered by
+  a valid `"sale"` entry if cheaper. `source` is `"base"`, `"list"` or `"sale"`. Throws `catalog_variant_not_found`.
+- `isAvailable(product, { now?, variantId? })` - active, inside `availability`, and (with `variantId`) an existing,
+  active variant. Never throws.
+- `validateProduct(product)` / `validateCatalog(products)` - return the input or throw. The catalog version also checks
+  SKUs across products.
+- `SALE_LIST` - the list name `"sale"`.
+- Types: `Product`, `Variant`, `OptionDef`, `PriceEntry`, `VariantOverride`, `Window`, `PriceOptions`, `PricedVariant`.
+
+### Price entries
+
+`{ list: "sale", price: 4990, from, until }` applies to everybody while `from <= now < until` (both optional).
+Any other list name (`"trade"`) applies only when asked for. `sku` limits an entry to one variant and beats a
+product-wide entry. Per-variant price or switch-off: `variantOverrides: { "LINEN-SHIRT-L": { price: 6490, active: false } }`.
+
+### Error codes
+
+`catalog_invalid_product`, `catalog_invalid_price`, `catalog_invalid_options`, `catalog_invalid_window`,
+`catalog_duplicate_sku`, `catalog_unknown_sku`, `catalog_invalid_sku_part`, `catalog_variant_not_found` (404).
+
+---
+
+## Module `inventory` (import from `@franzai/shopkit/inventory`)
+
+## inventory
+
+Stock per SKU with time-limited reservations. State in, `{ state, events }` out; stock never goes below zero and
+reserved pieces cannot be sold twice. Keep the state in memory, a database row or a Durable Object, and run one change
+at a time per state. Times are epoch milliseconds; every function takes `{ now }` (default `Date.now()`).
+
+```ts
+import { createInventory, reserve, commit } from "@franzai/shopkit/inventory";
+
+let state = createInventory({ "TEE-M": 5 });
+({ state } = reserve(state, { sku: "TEE-M", qty: 2, orderId: "o1", expiresAt: Date.now() + 15 * 60_000 }));
+const paid = commit(state, "o1"); // paid.state.stock["TEE-M"] is 3, paid.events lists what happened
+```
+
+### Exports
+
+- `createInventory({ sku: pieces })`, `emptyInventory()`.
+- `available(state, sku, now?)` - shelf stock minus active reservations. Throws `inventory_unknown_sku`.
+- `reserve(state, { sku, qty, orderId, expiresAt }, { now? })` - throws `out_of_stock` with `details.available` when
+  short. Ended holds are swept first (their `expired` events come back too). One reservation per SKU and order.
+- `commit(state, orderId, { now? })` - the order is paid: its pieces leave the shelf. Throws when the hold ran out.
+- `release(state, orderId, { now? })` - the order is cancelled: its pieces are free again.
+- `expireReservations(state, now?)` - drops ended holds, one `expired` event each. Run it from a cron if you like;
+  `available` and `reserve` already ignore ended holds.
+- `restock(state, { sku, qty, reason }, { now? })` - adds pieces (creates the SKU when new).
+- `adjust(state, { sku, qty, reason }, { now? })` - signed correction; refused below zero or below what is reserved.
+- Types: `InventoryState`, `InventoryChange`, `InventoryEvent` (`reserved`, `committed`, `released`, `expired`,
+  `restocked`, `adjusted`), `Reservation`, `ReserveInput`, `StockInput`, `ClockOptions`.
+
+### Error codes
+
+`out_of_stock` (409, `details: { sku, requested, available }`), `inventory_unknown_sku` (404),
+`inventory_invalid_quantity`, `inventory_invalid_expiry`, `inventory_duplicate_reservation` (409),
+`inventory_no_reservation` (404), `inventory_reservation_expired` (409), `inventory_reason_required`.
+
+---
+
+## Module `search` (import from `@franzai/shopkit/search`)
+
+## search
+
+Text search over plain objects, with no index and no storage: it works on the array you pass in. Handles German
+umlauts, prefixes and one typo, plus filters, sorting and cursor pagination.
+
+```ts
+import { searchProducts, filterItems, sortItems, paginate } from "@franzai/shopkit/search";
+
+const hits = searchProducts(items, "müller hemd", { fields: ["name", "tags"], weights: { name: 3 }, limit: 50 });
+const cheap = filterItems(hits.map((h) => h.item), [{ field: "price", range: { max: 6000 } }]);
+const page = paginate(sortItems(cheap, [{ field: "price" }]), { limit: 20 }); // page.nextCursor for the next one
+```
+
+### Exports
+
+- `normalizeText(text, { transliterate? })` - lower case, `ß` to `ss`, accents removed: `"Müller Café"` is
+  `"muller cafe"`; with `transliterate` it is `"mueller cafe"`.
+- `tokenize(text)` - normalized words (letters and digits). `textForms(text)` - both spellings.
+- `editDistance(a, b)` - Damerau-Levenshtein (insert, delete, change, swap neighbours).
+- `searchProducts(items, query, { fields, weights?, limit? })` -> `[{ item, score }]`, best first. Every query word
+  must match: exact word 3 points, prefix 2, one typo 1 (query words of 5+ letters only). Points times field weight.
+  Both umlaut spellings match each other (`mueller` finds `Müller`). Fields may be paths (`"brand.name"`) and lists.
+- `filterItems(items, filters)` - `{ field, equals }`, `{ field, in: [...] }`, `{ field, range: { min?, max? } }`
+  (inclusive), all must hold; a list field matches when any element does.
+- `sortItems(items, [{ field, direction? }], { locale? })` - stable, new array, text by locale (default `de-AT`),
+  missing values last.
+- `paginate(items, { cursor?, limit, keyOf? })` -> `{ items, nextCursor?, total }`. The cursor is base64url of an
+  offset; with `keyOf` it holds the last item's key, so it survives items being added or removed. `limit` 1 to 500.
+- Constants `SCORE_EXACT`, `SCORE_PREFIX`, `SCORE_TYPO`, `MIN_TYPO_LENGTH`, `MAX_PAGE_SIZE`.
+- Types: `SearchOptions`, `SearchHit`, `Filter`, `SortKey`, `Page`, `PageOptions`, `NormalizeOptions`.
+
+### Error codes
+
+`search_empty_query`, `search_no_fields`, `search_no_sort_key`, `search_invalid_limit`, `search_invalid_cursor`.
+
+---
+
 ## Module `promotions` (import from `@franzai/shopkit/promotions`)
 
 ## promotions
@@ -271,6 +397,12 @@ Puts money back (store credit); never above `initial`; a used-up voucher becomes
 `"expired"` for an active voucher past `expiresAt`, otherwise the stored status.
 The stored `status` is never changed to `expired` for you; derive it with `effectiveStatus` or `voucherSummary`.
 
+### Saving vouchers safely
+These functions are pure: they return the new voucher, they do not save it. Two redemptions at the same moment can both
+start from the same balance. Save with a version check (for example `update` or `put` with `expectedVersion` from
+`@franzai/shopkit/store`), so the second write fails with `store_conflict` and is retried on the new balance.
+The same applies to magic-link tokens in `auth`: mark a token id as used in your store before you log the user in.
+
 ---
 
 ## Module `orders` (import from `@franzai/shopkit/orders`)
@@ -310,6 +442,67 @@ Final = `cancelled` or `refunded`. `ALLOWED_EVENTS` is the table above as data.
 
 ---
 
+## Module `checkout` (import from `@franzai/shopkit/checkout`)
+
+## checkout
+
+Validators for checkout form fields. They never throw on bad user input: every validator returns
+`{ ok: true, value }` with the normalized value or `{ ok: false, error: { code, message, fix } }`. Show `error.fix` to
+the customer or feed it to a coding agent. No UI, no form library.
+
+```ts
+import { validateEmail, validatePhone, validateIban, validateCheckout } from "@franzai/shopkit/checkout";
+```
+
+### Exports
+
+- `validateEmail(input)` - trims, lowercases. `validateEmail(" Jane@Example.COM ")` -> `{ ok: true, value: "jane@example.com" }`.
+  Code `checkout_email_invalid`.
+- `validatePhone(input, { defaultCountry?, callingCodes? })` - to E.164, default country `AT`.
+  `validatePhone("0664 1234567")` -> `"+436641234567"`; also `"+43 (0)664 ..."`, `"0043 ..."`. Format only. `CALLING_CODES`
+  holds the EU countries, CH, LI, GB, US, CA. Code `checkout_phone_invalid`.
+- `validatePostcode(input, { country })` - AT (4 digits), DE (5), CH (4). Strips spaces and a `AT-` prefix.
+  Codes `checkout_postcode_invalid`, `checkout_postcode_country_unsupported`.
+- `validateIban(input)` - removes spaces, uppercases, checks country, registry length, structure (AT, DE, CH, LI, FR, GB,
+  NL, IT, ES, BE) and ISO 7064 mod 97. `validateIban("AT61 1904 3002 3457 3201")` -> `"AT611904300234573201"`.
+  `formatIban(compact)` groups by 4; `ibanChecksumOk(compact)`, `IBAN_LENGTHS`. Code `checkout_iban_invalid`.
+- `validateBic(input)` - 8 or 11 characters, uppercased. `validateBic("gibaatwwxxx")` -> `"GIBAATWWXXX"`.
+- `validateVatId(input, { country? })` - EU VAT id **format only** (no VIES call, does not prove registration).
+  `validateVatId("atu 1234.5678")` -> `"ATU12345678"`. Greece is `EL` (`GR` is converted). `VAT_PATTERNS` is the table.
+  Codes `checkout_vat_invalid`, `checkout_vat_country_unknown`, `checkout_vat_country_mismatch`.
+- `validateAddress(input, { allowedCountries? })` - `name, line1, postcode, city, country` required, `company`, `line2`
+  optional. Collects all problems in `error.fields`. The postcode is checked by pattern for AT, DE, CH.
+- `validateCheckout(form, rules)` - runs a rule per field over any form shape. Names may be dotted paths
+  (`"address.postcode"`). A rule is a validator `(value, form) => Validation` or `{ check, required?: boolean }`
+  (`required` defaults to true). Ok: normalized values in the same nested shape. Error: `error.fields` maps each field to
+  its `{ code, message, fix }`.
+  ```ts
+  const result = validateCheckout(form, {
+    email: validateEmail,
+    phone: { check: (v) => validatePhone(v), required: false },
+    "address.postcode": (v, f) => validatePostcode(v, { country: String(getPath(f, "address.country")) }),
+  });
+  ```
+- `getPath(form, "a.b")`, `setPath(obj, "a.b", value)` - the path helpers used by `validateCheckout`.
+- `valid(value)`, `invalid(code, message, fix)`, types `Validation<T>`, `FieldError`, `FormError` - to write your own validators.
+
+### Sources
+
+- IBAN lengths and the example IBANs in the tests (AT611904300234573201, DE89370400440532013000, CH9300762011623852957,
+  GB82WEST12345698765432, FR1420041010050500013M02606, NL91ABNA0417164300, IT60X0542811101000000123456,
+  ES9121000418450200051332, BE68539007547034, LI21088100002324013AA) come from the SWIFT IBAN registry,
+  https://www.swift.com/standards/data-standards/iban-international-bank-account-number. The registry file itself was not
+  fetched in this build; the lengths and BBAN structures of ten countries were read from the table at
+  https://en.wikipedia.org/wiki/International_Bank_Account_Number, and every example above passes the mod 97 test and the
+  length and structure check in `test/checkout.test.ts`.
+- EU VAT id formats: https://en.wikipedia.org/wiki/VAT_identification_number (formats per member state, read for this
+  module) and the official VIES service, https://ec.europa.eu/taxation_customs/vies/ (use it to check that a number is
+  actually registered; this module does not). Some per-country details (Belgium leading 0 or 1, Ireland letter ranges,
+  Spain letter or digit positions, Northern Ireland `XI`) are from common published format tables, not from the pages above.
+- E.164 limit of 15 digits: ITU-T Recommendation E.164, https://www.itu.int/rec/T-REC-E.164.
+
+---
+
 ## Module `franzpay` (import from `@franzai/shopkit/franzpay`)
 
 ## franzpay
@@ -333,6 +526,25 @@ Defaults: `apiBase` `https://franzpay.franzai.com/v1`, `fetch` globalThis.fetch.
 - `fp.listEvents({ after?, limit?, type? })` -> `{ data, has_more }`. With `after` oldest first (poll loop: store the
   last id as cursor after fulfilling); without, newest first.
 - `fp.listPayments({ startingAfter?, limit? })` -> `{ data, has_more }`, newest first.
+
+### Setup and testing: test accounts, webhook, test buyer
+FranzPay signup needs no human. These helpers (runtime-neutral, `fetch` and `apiBase` injectable) create everything a
+test or a workshop seat needs. **FranzPay limits signups to about 40 per hour per IP address** (`franzpay_signup_limit`,
+HTTP 429): create one merchant and one buyer per test file, never one per test. In a terminal use `npx shopkit
+franzpay-setup` (see `cli/README.md`), which writes the same values to `.env`.
+```ts
+const merchant = await createTestMerchant({ name: "My Shop" });       // "(Test) My Shop": secretKey, publishableKey, accountId
+const { secret } = await createWebhookEndpoint(merchant, { url: "https://example.com/hook", events: ["checkout.session.completed"] });
+const buyer = await newTestBuyer();                                  // buyer.card = { number, exp_month, exp_year, cvc }
+const fp = createFranzPay({ secretKey: merchant.secretKey });
+const session = await fp.createCheckoutSession({ ... });
+await payWithTestCard({ sessionId: session.id, card: buyer.card });  // pay_with_card; then confirmPayment(...)
+```
+- `createTestMerchant({ name, apiBase?, fetch? })` -> `{ accountId, secretKey, publishableKey, name }`. Keys are shown once.
+- `newTestBuyer({ apiBase?, fetch? })` -> same fields plus `card` (FES play card, number starts 9476).
+- `createWebhookEndpoint(merchantOrSecretKey, { url, events, apiBase?, fetch? })` -> `{ id, secret }` (`whsec_...`, for `verifyWebhook`).
+- `payWithTestCard({ sessionId, card, apiBase?, fetch? })` -> the paid session (`payment_status: "paid"`). Needs no key.
+All fail with `KitError` (`franzpay_<code>`, with FranzPay's `fix`).
 
 ### verifyWebhook({ payload, header, secret, toleranceSeconds = 300, now? })
 ```ts
@@ -382,6 +594,344 @@ Exact comparison, no tolerance; `difference` = received - expected.
 ```ts
 isOverdue(i.dueAt); // true once now > dueAt
 ```
+
+---
+
+## Module `invoices` (import from `@franzai/shopkit/invoices`)
+
+## invoices
+
+Invoice DATA (no rendering) for Austrian shops: lines with net/VAT/gross, totals per VAT rate, a legal completeness
+check, credit notes, a plain-text rendering for mails and the SEPA payment QR payload. Uses `money`, `tax`.
+Not tax advice: have your tax adviser confirm your invoice content.
+
+```ts
+import { buildInvoice, checkInvoice, buildCreditNote, invoiceText, epcQrPayload } from "@franzai/shopkit/invoices";
+```
+
+### Exports
+
+- `buildInvoice({ seller, buyer?, lines, issueDate, deliveryDate, number, currency, reverseCharge?, vatTotalEur?, notes? })`
+  -> `Invoice`. Lines are `{ description, quantity, unitGross, rateBp, id?, exemptionNote? }` with VAT-INCLUSIVE unit
+  prices in cents. Dates are `"YYYY-MM-DD"`; `deliveryDate` may be `{ from, to }`. Each line gets `net`, `vat`, `gross`;
+  the invoice gets `rates` (per VAT rate) and `totals`.
+  `buildInvoice({ ..., lines: [{ description: "Tea", quantity: 2, unitGross: 5990, rateBp: 2000 }] }).totals.gross` -> `11980`.
+- `checkInvoice(invoice)` -> `InvoiceIssue[]` (`{ field, rule, message }`), empty when nothing is missing. Applies the full
+  invoice rules (section 11(1)) or, up to EUR 400 gross in EUR or for the small business exemption, the simplified
+  invoice rules (section 11(6)). It checks: seller and buyer name and address, buyer UID above EUR 10,000 for business
+  buyers, quantity and description, delivery date or period, exemption note on 0 % lines, VAT in EUR for other
+  currencies, issue date, consecutive number, seller UID, reverse charge buyer UID.
+  `checkInvoice(inv).map((i) => i.field)` -> `["seller.vatId"]`.
+- `invoiceRuleSet(invoice)` -> `"small" | "full"`; `SMALL_INVOICE_LIMIT_CENTS` (40000), `BUYER_VAT_ID_LIMIT_CENTS` (1000000).
+- `buildCreditNote(invoice, { number, issueDate, amount } | { number, issueDate, lines: [{ id, gross }] })` -> `Invoice`
+  with `kind: "credit_note"`, negative lines, `creditedInvoiceNumber`. Spreads the refund with `tax.creditNoteSplit`.
+  It does not know earlier credit notes: track what was credited yourself.
+- `invoiceText(invoice, { locale? })` -> plain text for a mail body. `"de..."` gives German, anything else English.
+- `epcQrPayload({ name, iban, bic?, amount, reference | text, version? })` -> the string for the SEPA credit transfer QR
+  code (EPC069-12 "BCD"). Feed it to any QR encoder with error correction level M. Enforces name 70, reference 35, text
+  140, IBAN check digits, amount 0.01 to 999,999,999.99, 331 bytes total, reference XOR text. `normaliseIban(iban)`.
+- `EPC_MAX_PAYLOAD_BYTES`, `isIsoDate`, types `Invoice`, `InvoiceLine`, `InvoiceRate`, `InvoiceIssue`, `Party`,
+  `LineInput`, `DeliveryDate`, `BuildInvoiceInput`, `CreditNoteInput`, `EpcQrInput`.
+
+### Sources (read for this module)
+
+- UStG 1994 section 11 (Ausstellung von Rechnungen), RIS, current version: https://www.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10004873&Paragraf=11
+  Full invoice: Abs 1 Z 3 lit a to i. Simplified invoice (Kleinbetragsrechnung, total up to EUR 400): Abs 6.
+  Several rates: Abs 5. Credit notes (Gutschrift): Abs 7 and 8. Reverse charge: Abs 1a. Retention 7 years: Abs 2.
+- EPC069-12 Quick Response Code, Guidelines to Enable the Data Capture for the Initiation of a SEPA Credit Transfer. Field
+  limits implemented from version 2.1 (9 February 2012): https://www.europeanpaymentscouncil.eu/sites/default/files/KB/files/EPC069-12%20v2.1%20Quick%20Response%20Code%20-%20Guidelines%20to%20Enable%20the%20Data%20Capture%20for%20the%20Initiation%20of%20a%20SCT.pdf
+  Current version (3.1) landing page: https://www.europeanpaymentscouncil.eu/document-library/guidance-documents/quick-response-code-guidelines-enable-data-capture-initiation
+  (could not be opened automatically; compare the field table there before relying on newer rules).
+
+### Error codes
+
+`invoice_no_lines`, `invoice_bad_date`, `invoice_bad_quantity`, `invoice_duplicate_line_id`, `invoice_credit_line`,
+`invoice_credit_empty`, `invoice_credit_of_credit`, `epc_invalid`, plus `money_not_cents`, `tax_bad_rate`,
+`tax_credit_amount`.
+
+---
+
+## Module `shipping` (import from `@franzai/shopkit/shipping`)
+
+## shipping
+
+Shipping zones as data, rate rules by weight and order value, a free-shipping threshold, delivery windows and
+business-day maths with Austrian public holidays. No carrier APIs, no labels. Money is integer cents; errors are
+`KitError`s with a code and a fix.
+
+```ts
+import { quoteShipping, addBusinessDays, austrianHolidayDates } from "@franzai/shopkit/shipping";
+```
+
+### Exports
+
+- `EU_COUNTRIES` - the 27 EU member states as ISO alpha-2 codes (Greece is `GR`). `isEuCountry("fr")` -> `true`.
+- `zones` - the zone table as plain data: `AT`, `DE`, `CH`, `EU` (EU without AT and DE), `WORLD` (`countries: "*"`).
+  Copy and edit it, or pass your own table as `zones` to `zoneOf` / `quoteShipping`. First zone naming the country wins.
+- `zoneOf(country, zoneList?)` - `zoneOf("fr").id` -> `"EU"`. `shipping_bad_country`, `shipping_no_zone`.
+- `normalizeCountry("at")` -> `"AT"`.
+- `ShippingRule` - `{ id, label, zones, fromGrams?, toGrams?, fromGross?, toGross?, price, freeFromGross?, deliveryDays }`.
+  `from*` is inclusive, `to*` exclusive, so tiers `toGrams: 2000` and `fromGrams: 2000` do not overlap.
+  `freeFromGross` is the free-shipping threshold: from that gross order value the price is 0.
+- `quoteShipping({ country, weightGrams, orderGross, rules, zones?, from?, holidays?, timeZone? })` - all options that
+  fit, cheapest first. Throws `shipping_no_option` when none fits.
+  ```ts
+  const rules = [{ id: "at", label: "Parcel", zones: ["AT"], toGrams: 2000, price: 490, freeFromGross: 5000,
+    deliveryDays: { min: 1, max: 2 } }];
+  quoteShipping({ country: "AT", weightGrams: 800, orderGross: 5000, rules });
+  // [{ ruleId: "at", label: "Parcel", zone: "AT", price: 0, free: true, delivery: { minDays: 1, maxDays: 2 } }]
+  ```
+  With `from: new Date()` (and `holidays`) `delivery` also has `earliest` / `latest` as `"YYYY-MM-DD"`.
+- `amountToFreeShipping(orderGross, threshold)` - cents still missing: `amountToFreeShipping(3000, 5000)` -> `2000`.
+- `addBusinessDays(date, n, { holidays?, timeZone? })` - skips Saturday, Sunday and the ISO dates in `holidays`, keeps
+  the wall-clock time in `timeZone` (default `Europe/Vienna`, also across daylight saving).
+  `addBusinessDays(new Date("2026-04-02T10:00:00Z"), 2, { holidays })` -> `2026-04-07T10:00:00.000Z` (Easter Monday skipped).
+- `isBusinessDay(date, { holidays?, timeZone? })` - boolean.
+- `austrianHolidays(year)` - 13 `{ date, name }` entries: Neujahr, Heilige Drei Koenige, Staatsfeiertag, Mariae
+  Himmelfahrt, Nationalfeiertag, Allerheiligen, Mariae Empfaengnis, Christtag, Stefanitag (fixed) and Ostermontag,
+  Christi Himmelfahrt, Pfingstmontag, Fronleichnam (Easter-based).
+- `austrianHolidayDates(fromYear, toYear)` - flat ISO list for `holidays`.
+- `easterSunday(year)` - anonymous Gregorian algorithm (Meeus/Jones/Butcher), 1583-9999. `easterSunday(2026)` -> `"2026-04-05"`.
+
+### Sources
+
+- Easter-based holidays verified against https://www.timeanddate.com/holidays/austria/2026 (Ostermontag 6 April,
+  Christi Himmelfahrt 14 May, Pfingstmontag 25 May, Fronleichnam 4 June 2026) and
+  https://www.timeanddate.com/holidays/austria/2027 (29 March, 6 May, 17 May, 27 May 2027). The test suite asserts these.
+- The nine fixed dates and the four Easter offsets (+1, +39, +50, +60 days) follow the same timeanddate national-holiday
+  lists; the legal text of the Austrian holiday rule was not read for this module.
+- Country list: the EU member states page (27 entries over two result pages), https://european-union.europa.eu/principles-countries-history/eu-countries_en.
+
+---
+
+## Module `store` (import from `@franzai/shopkit/store`)
+
+## store
+
+A tiny async document store with versions, and four adapters: memory, Cloudflare KV, Cloudflare D1 (SQLite) and Web
+Storage. Write your shop logic against `DocStore<T>` once, pick the backend per environment. Documents must be
+JSON-serialisable.
+
+Import: `import { memoryStore, kvStore, sqlStore, localStorageStore, update } from "@franzai/shopkit/store";`
+
+### DocStore<T>
+```ts
+get(id): Promise<{ doc, version } | undefined>
+put(id, doc, { expectedVersion? }): Promise<{ doc, version }>   // versions start at 1
+delete(id, { expectedVersion? }): Promise<boolean>              // true = something was removed
+list({ prefix?, limit?, cursor? }): Promise<{ items: { id, doc, version }[]; cursor?: string }>
+```
+`expectedVersion` is optimistic concurrency: omit = overwrite, `0` = create only, `n` = only while the stored version is
+`n`. A mismatch throws `KitError` `store_conflict` (status 409, `details: { id, expectedVersion, actualVersion }`).
+`list` is ordered by id, `limit` 1..1000 (default 100); pass the returned `cursor` for the next page, no `cursor` = last page.
+Errors: `store_conflict`, `store_bad_version`, `store_bad_list_options`, `store_corrupt`, `store_bad_table`.
+
+### memoryStore() -> DocStore<T>
+In-process, copies documents in and out. For tests, demos and local development.
+```ts
+const store = memoryStore<{ name: string }>();
+await store.put("a", { name: "A" }, { expectedVersion: 0 }); // { doc, version: 1 }
+```
+
+### kvStore(kvNamespace, { prefix? }) -> DocStore<T>
+Cloudflare Workers KV binding (`env.SHOP_KV`). Values are stored as `{"v":version,"d":doc}` under `prefix + id`.
+KV has no compare-and-set and is eventually consistent: `expectedVersion` is checked by read-then-write, so it catches
+stale edits but not two writers in the same instant. Use `sqlStore` when that matters (stock, balances).
+```ts
+const orders = kvStore<Order>(env.SHOP_KV, { prefix: "order:" });
+```
+
+### sqlStore(d1, { table? }) -> DocStore<T> & { ensureTable() }
+Cloudflare D1. One table `(id TEXT PRIMARY KEY, doc TEXT, version INTEGER)`, default name `kit_documents`; the table is
+created on first use (or call `ensureTable()` yourself, e.g. in a migration). Every write is a single SQL statement that
+checks the version, so concurrency control is strict.
+```ts
+const stock = sqlStore<Stock>(env.DB, { table: "stock" });
+await stock.put("sku-1", { onHand: 5 }, { expectedVersion: 1 });
+```
+`ensureTable(d1, { table })` is also exported on its own.
+
+### localStorageStore(storage, { prefix? }) -> DocStore<T>
+Any Web Storage object (`localStorage`, `sessionStorage`). Always set a `prefix`, the storage is shared with the page.
+Storage quotas apply; the adapter does not hide them.
+
+### update(store, id, change, { attempts? }) and withRetry(store, { attempts? })
+Read-modify-write that retries on `store_conflict` (default 5 attempts, then the conflict is thrown). `change` gets the
+current document (`undefined` when missing) and must be pure: it may run more than once.
+```ts
+await update(stock, "sku-1", (s) => ({ onHand: (s?.onHand ?? 0) - 1 }));
+const counters = withRetry(store, { attempts: 10 });
+await counters.update("visits", (c) => ({ n: (c?.n ?? 0) + 1 }));
+```
+
+### Testing notes
+KV and D1 are tested against a real workerd through the `miniflare` devDependency, nothing is mocked. Node has no
+`localStorage` without `--localstorage-file`, so that adapter is tested against a small spec-shaped Storage class, and
+additionally against the runtime's real one when it exists.
+
+---
+
+## Module `http` (import from `@franzai/shopkit/http`)
+
+## http
+
+Helpers on the standard Web `Request` / `Response`, so the same handler runs in Cloudflare Workers, Deno, Node 20+ and
+service workers. No router, no framework. All failures are `KitError`s; `errorResponse` turns them into answers.
+
+Import: `import { readJson, json, errorResponse, cors, preflight, pageParams, idempotencyKeyOf, franzpayWebhookHandler } from "@franzai/shopkit/http";`
+
+### readJson(request, schema, { maxBytes? }) -> Promise<T>
+Checks `Content-Type` (`application/json` or `+json`), reads at most `maxBytes` (default 1,000,000, enforced while
+streaming), parses and validates with the `ai` module's JSON Schema subset. Errors: 415 `http_unsupported_media_type`,
+413 `http_body_too_large`, 400 `http_invalid_json`, 400 `http_invalid_body` (`details.issues`, paths start at `body`),
+500 `http_schema_unsupported` (your schema uses a keyword the validator ignores).
+```ts
+const order = await readJson<{ email: string }>(request, { type: "object", required: ["email"], properties: { email: { type: "string" } } });
+```
+
+### json(data, init?) -> Response
+`JSON.stringify` plus `content-type: application/json; charset=utf-8`; `init` is a normal `ResponseInit`.
+```ts
+return json({ id }, { status: 201 });
+```
+
+### errorResponse(error) -> Response
+`KitError` -> its `status` and `{ error: { code, message, fix, details } }`. Anything else -> 500
+`internal_error` with a generic message (details are never leaked).
+```ts
+try { return await handle(request); } catch (error) { return errorResponse(error); }
+```
+
+### cors(response, { origins, request?, ... }) and preflight(request, options) -> Response | undefined
+`origins` is a list of exact origins or `"*"`. `cors` returns a copy of the response with `Access-Control-Allow-Origin`
+(and `Vary: Origin`) when the `request`'s `Origin` is allowed, otherwise the response unchanged. `preflight` answers an
+OPTIONS preflight with 204 (`methods`, `headers`, `maxAgeSeconds` optional) and returns `undefined` for every other request.
+```ts
+const options = { origins: ["https://shop.example.com"] };
+const early = preflight(request, options);
+if (early) return early;
+return cors(json(data), { ...options, request });
+```
+
+### pageParams(url, { maxLimit?, defaultLimit? }) -> { limit, cursor? }
+Reads `?limit=&cursor=`. No limit = `defaultLimit` (20), too large = clamped to `maxLimit` (100), junk = 400
+`http_bad_page_params`. Feeds straight into `store.list`.
+```ts
+const { limit, cursor } = pageParams(request.url, { maxLimit: 50 });
+```
+
+### idempotencyKeyOf(request, { required? }) -> string | undefined
+The `Idempotency-Key` header (1-255 printable ASCII characters, no spaces), `undefined` when absent; `required: true`
+makes absence a 400. Invalid keys are 400 `http_idempotency_key_invalid`.
+
+### franzpayWebhookHandler({ secret, onEvent, now?, toleranceSeconds?, maxBytes? }) -> (request) => Promise<Response>
+POST handler for a FranzPay webhook endpoint. Reads the raw body, verifies `FranzPay-Signature` and age with
+`franzpay.verifyWebhook`, awaits `onEvent(event)` and answers `200 { received: true }`. Bad signature / body = 400
+(not retried), other methods = 405, an exception in `onEvent` = 500 (FranzPay retries). Make `onEvent` idempotent: the same event can arrive twice.
+```ts
+export default { fetch: franzpayWebhookHandler({ secret: env.WHSEC, onEvent: async (event) => { await markPaid(event); } }) };
+```
+
+---
+
+## Module `seo` (import from `@franzai/shopkit/seo`)
+
+## seo
+
+Plain data and text for search engines: slugs, schema.org JSON-LD, sitemap.xml, robots.txt, canonical URLs.
+No HTML rendering. Put the JSON from `toJsonLdString` inside `<script type="application/ld+json">` yourself.
+
+```ts
+import { slugify, productJsonLd, sitemapXml, robotsTxt, canonicalUrl } from "@franzai/shopkit/seo";
+```
+
+### Exports
+
+- `slugify(text, { maxLength? })` -> `"suesse-aepfel-and-oel"`. German umlauts and ss, other accents stripped, dashes
+  deduped, cut at a dash (default 80). Throws `seo_empty_slug` if nothing is left.
+- `productJsonLd({ product, offer, brand, url, images, rating? })` -> Product + Offer. `product`: `{ name, description?,
+  sku?, mpn?, gtin?, category?, color? }` (GTIN check digit verified, property `gtin8/12/13/14` chosen by length).
+  `offer`: `{ priceCents, currency, availability, priceValidUntil?, itemCondition?, shippingDetails?,
+  hasMerchantReturnPolicy? }`. Price is a string with "." ("119.99"), availability a full `https://schema.org/InStock`
+  URL. Images and the product URL must be absolute; price above 0 (merchant listings). `rating`: `{ value, count }`
+  only for real customer ratings. Two-decimal currencies only.
+- `toJsonLdString(data)` -> JSON with `<` escaped, safe inside a script tag. `priceString(cents)`, `AVAILABILITY`.
+- `breadcrumbJsonLd([{ name, url }, ...])` -> BreadcrumbList, positions from 1.
+- `organizationJsonLd({ name, url, logo?, sameAs?, email?, telephone?, vatId?, address? })`.
+- `sitemapXml([{ loc, lastmod? }])` -> XML, escaped, UTF-8. At most 50,000 URLs and 50 MB per file (`seo_sitemap_too_many`);
+  `splitSitemapUrls(urls)` chunks a long list. Google ignores priority and changefreq, so they are not offered.
+  `escapeXml`, `SITEMAP_MAX_URLS`, `SITEMAP_MAX_BYTES`.
+- `robotsTxt({ allow?, disallow?, sitemap?, userAgent? })` -> text ending in a newline.
+- `canonicalUrl(base, path, { keepParams? })` -> absolute https URL, no fragment, only listed params (sorted).
+
+### Sources (read for this module)
+
+- Product snippet: https://developers.google.com/search/docs/appearance/structured-data/product-snippet
+- Merchant listing: https://developers.google.com/search/docs/appearance/structured-data/merchant-listing
+- Sitemaps: https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap
+- robots.txt: https://developers.google.com/search/docs/crawling-indexing/robots/create-robots-txt
+- Canonical URLs: https://developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls
+
+Always validate your final page with Google's Rich Results Test: https://search.google.com/test/rich-results
+
+Checked on 2026-12-16: a page with `productJsonLd` output (name, image, description, sku, mpn, gtin13, brand, offer with
+price string, currency, availability, priceValidUntil, itemCondition, aggregateRating) gave 3 valid items in the Rich
+Results Test: Product snippets, Merchant listings, Review snippets. Merchant listings named only optional fields as
+missing: `validFrom`, `hasMerchantReturnPolicy`, `shippingDetails`. Pass the last two in for full merchant listings.
+
+### Error codes
+
+`seo_empty_slug`, `seo_bad_max_length`, `seo_jsonld_invalid`, `seo_sitemap_loc`, `seo_sitemap_lastmod`,
+`seo_sitemap_too_many`, `seo_sitemap_too_big`, `seo_robots_path`, `seo_robots_sitemap`, `seo_canonical_foreign_host`.
+
+---
+
+## Module `i18n` (import from `@franzai/shopkit/i18n`)
+
+## i18n
+
+A tiny translator and locale formatting on `Intl`. No catalogs are shipped, no loader, no framework: you pass plain
+objects. Defaults are `de-AT` and the time zone `Europe/Vienna`. Errors are `KitError`s with a code and a fix.
+
+```ts
+import { createTranslator, formatDate, negotiateLocale } from "@franzai/shopkit/i18n";
+```
+
+### Exports
+
+- `createTranslator({ messages, locale, fallback })` -> `t(key, variables?)`.
+  ```ts
+  const t = createTranslator({
+    messages: {
+      de: { hello: "Hallo {name}!", items: { one: "{count} Artikel", other: "{count} Artikel" } },
+      en: { hello: "Hello {name}!", items: { zero: "No items", one: "{count} item", other: "{count} items" } },
+    },
+    locale: "en", fallback: "de",
+  });
+  t("hello", { name: "Jane" });  // "Hello Jane!"
+  t("items", { count: 5 });      // "5 items"
+  ```
+  Keys may be dotted for nested groups. An object whose keys are plural categories (`zero`, `one`, `two`, `few`, `many`,
+  `other`) is chosen by `variables.count` with `Intl.PluralRules`; `zero` wins for 0 when present. A regional locale
+  (`de-AT`) uses the catalog `de` when `de-AT` has none. `fallback` is tried only for keys the locale lacks.
+  Throws `i18n_missing_key`, `i18n_missing_variable`, `i18n_missing_count`, `i18n_no_fallback`: a gap shows up in tests.
+- `formatDate(value, { locale?, timeZone?, dateStyle? })` - `formatDate(new Date("2026-12-16T13:30:00Z"))` -> `"16.12.2026"`.
+- `formatDateTime(value, { locale?, timeZone?, dateStyle?, timeStyle? })` -> `"16.12.2026, 14:30"`.
+- `formatNumber(value, { locale?, minimumFractionDigits?, maximumFractionDigits? })` -> `formatNumber(1234.5, { minimumFractionDigits: 2 })`
+  is `"1 234,50"`. Note: current `de-AT` data groups thousands with a (narrow) no-break space, not a dot; `de-DE` uses dots.
+- `formatPercent(ratio, options?)` - `formatPercent(0.2)` -> `"20 %"` (no-break space before the sign).
+- `negotiateLocale(acceptLanguageHeader, supported, fallback?)` - best supported locale by `q` weight; `de-AT` matches
+  `de-AT`, then `de`, then any `de-*`; `*` picks the first supported; `q=0` is ignored; no match gives `fallback`, default
+  the first supported locale. `negotiateLocale("fr, en;q=0.8", ["de", "en"])` -> `"en"`.
+- `DEFAULT_LOCALE`, `DEFAULT_TIME_ZONE` - the defaults above.
+
+Money formatting lives in `money` (`formatMoney`), not here.
+
+### Sources
+
+- Plural rules: `Intl.PluralRules`, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/PluralRules
+  (categories come from the CLDR data of the runtime).
+- Accept-Language and q weights: RFC 9110 section 12.5.4, https://www.rfc-editor.org/rfc/rfc9110#section-12.5.4.
 
 ---
 

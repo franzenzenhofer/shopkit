@@ -41,9 +41,22 @@ export const isFinal = (status: OrderStatus): boolean => FINAL.includes(status);
 /** Events that are allowed for this order right now. */
 export const allowedEvents = (order: OrderState): readonly OrderEventType[] => ALLOWED_EVENTS[order.status];
 
+const assertState = (order: OrderState): void => {
+  const known = Object.hasOwn(ALLOWED_EVENTS, order.status);
+  const sane = Number.isSafeInteger(order.total) && order.total >= 0 && Number.isSafeInteger(order.refunded)
+    && order.refunded >= 0 && order.refunded <= order.total;
+  if (!known || !sane) {
+    fail({ status: 400, code: "invalid_order_state",
+      message: `Order state is not valid: status '${String(order.status)}', total ${String(order.total)}, refunded ${String(order.refunded)}.`,
+      fix: "Use a known status, a total of 0 or more and 0 <= refunded <= total, all whole cents." });
+  }
+};
+
 /** Cents that can still be given back: total minus refunded, and 0 unless the order was paid. */
-export const refundableAmount = (order: OrderState): number =>
-  REFUNDABLE.includes(order.status) ? Math.max(0, order.total - order.refunded) : 0;
+export const refundableAmount = (order: OrderState): number => {
+  assertState(order);
+  return REFUNDABLE.includes(order.status) ? order.total - order.refunded : 0;
+};
 
 export const canRefund = (order: OrderState): boolean => refundableAmount(order) > 0;
 
@@ -74,6 +87,7 @@ const TARGET: Readonly<Record<Exclude<OrderEventType, "refund">, OrderStatus>> =
 
 /** Applies one event and returns the new order. Throws a KitError (`illegal_order_transition`) when not allowed. */
 export const transition = <T extends OrderState>(order: T, event: OrderEvent): T => {
+  assertState(order);
   if (!allowedEvents(order).includes(event.type)) return illegal(order, event);
   if (event.type === "refund") return applyRefund(order, event.amount);
   return { ...order, status: TARGET[event.type] };

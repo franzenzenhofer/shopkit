@@ -2,7 +2,8 @@
 // Run: node scripts/gen-llms.mjs
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
-const ORDER = ["money", "tax", "cart", "promotions", "codes", "vouchers", "orders", "franzpay", "bank-transfer",
+const ORDER = ["money", "tax", "cart", "catalog", "inventory", "search", "promotions", "codes", "vouchers", "orders",
+  "checkout", "franzpay", "bank-transfer", "invoices", "shipping", "store", "http", "seo", "i18n",
   "crypto", "auth", "mail", "jobs", "reconcile", "accounting", "privacy", "approvals", "ai", "analytics", "errors"];
 
 const present = readdirSync("src", { withFileTypes: true })

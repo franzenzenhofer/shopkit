@@ -21,7 +21,8 @@ export const verifyValue = async (secret: string, value: string, now: number): P
   const parts = value.split(".");
   const [body, expiresText, signature] = parts;
   const expires = Number(expiresText);
-  if (parts.length !== 3 || body === undefined || signature === undefined || !Number.isInteger(expires)) {
+  if (parts.length !== 3 || body === undefined || signature === undefined || !/^-?\d+$/.test(expiresText ?? "")
+    || !Number.isSafeInteger(expires)) {
     return { ok: false, reason: "malformed" };
   }
   if (!safeEqual(signature, await mac(secret, body, expires))) return { ok: false, reason: "bad_signature" };

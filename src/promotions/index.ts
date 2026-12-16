@@ -88,7 +88,8 @@ const refuse = (reason: RefusalReason): { ok: false; reason: RefusalReason; mess
 
 const assertPromotion = (promotion: Promotion): void => {
   const bad = promotion.kind === "percent"
-    ? !(Number.isFinite(promotion.value) && promotion.value >= 0 && promotion.value <= PERCENT_MAX)
+    ? !(Number.isFinite(promotion.value) && promotion.value >= 0 && promotion.value <= PERCENT_MAX
+      && Math.abs(promotion.value * 100 - Math.round(promotion.value * 100)) < 1e-6)
     : !Number.isSafeInteger(promotion.value) || promotion.value < 0;
   if (promotion.kind !== "percent" && promotion.kind !== "fixed") {
     fail({ code: "promo_bad_definition", message: `Promotion ${promotion.code} has unknown kind "${String(promotion.kind)}".`,
@@ -109,6 +110,10 @@ const grossOf = (lines: readonly PromotionLine[]): Cents => addAll(lines.map((li
 export const validatePromotion = (promotion: Promotion, orderGross: Cents, context: PromotionContext): Validation => {
   assertPromotion(promotion);
   const { now, usage = {} } = context;
+  if (!Number.isFinite(now)) {
+    fail({ code: "promo_bad_time", message: `now ${String(now)} is not a finite number.`,
+      fix: "Pass the current time, for example Date.now()." });
+  }
   if (promotion.active === false) return refuse("inactive");
   if (promotion.validFrom != null && now < promotion.validFrom) return refuse("not_started");
   if (promotion.validTo != null && now > promotion.validTo) return refuse("expired");
@@ -138,9 +143,9 @@ export const applyPromotion = (totals: { readonly lines: readonly PromotionLine[
   if (eligible.length === 0) return refuse("no_eligible_items");
   const eligibleGross = grossOf(eligible);
   const shares = allocate(wantedDiscount(promotion, eligibleGross), eligible.map((line) => line.gross));
-  const discountOf = new Map(eligible.map((line, index) => [line.id, shares[index] ?? 0]));
+  const discountOf = new Map(eligible.map((line, index) => [line, shares[index] ?? 0]));
   const lines = totals.lines.map((line): DiscountedLine => {
-    const discount = discountOf.get(line.id) ?? 0;
+    const discount = discountOf.get(line) ?? 0;
     return { id: line.id, rateBp: line.rateBp, discount, ...splitGross(line.gross - discount, line.rateBp) };
   });
   return { ok: true, discount: addAll(lines.map((line) => line.discount)), lines,

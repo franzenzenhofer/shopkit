@@ -1,3 +1,5 @@
+import { fail } from "../errors/index.ts";
+
 /** Fixed-window counter: the window opens with the first hit and closes `windowSec` later. */
 export interface RateState {
   readonly start: number;
@@ -23,6 +25,10 @@ export interface RateRule {
  */
 export const decideRateLimit = (state: RateState | undefined, now: number, rule: RateRule): RateDecision => {
   const { limit, windowSec } = rule;
+  if (!Number.isInteger(limit) || limit < 0 || !Number.isFinite(windowSec) || windowSec <= 0) {
+    fail({ code: "rate_limit_bad_rule", message: `Rate rule limit ${String(limit)} / window ${String(windowSec)}s is not valid.`,
+      fix: "Use a whole limit of 0 or more and a window above 0 seconds." });
+  }
   if (state === undefined || now >= state.start + windowSec) {
     return { allowed: limit > 0, state: { start: now, count: limit > 0 ? 1 : 0 }, retryAfterSec: limit > 0 ? 0 : windowSec };
   }
@@ -38,7 +44,8 @@ export const decodeRateState = (text: string | undefined): RateState | undefined
   if (text === undefined) return undefined;
   try {
     const value = JSON.parse(text) as Partial<RateState>;
-    return Number.isInteger(value.start) && Number.isInteger(value.count)
+    return Number.isSafeInteger(value.start) && (value.start as number) >= 0
+      && Number.isSafeInteger(value.count) && (value.count as number) >= 0
       ? { start: value.start as number, count: value.count as number }
       : undefined;
   } catch {

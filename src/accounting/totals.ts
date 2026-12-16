@@ -1,3 +1,5 @@
+import { assertCents } from "../money/index.ts";
+
 /** Net, VAT and gross of one invoice line, in integer cents. */
 export interface AmountLine {
   readonly vatRateBp: number;
@@ -34,6 +36,8 @@ const EMPTY = { net: 0, vat: 0, gross: 0 } as const;
  */
 export const documentTotals = (document: TotalsInput): DocumentTotals => {
   const sign = document.kind === "credit_note" ? -1 : 1;
+  document.lines.forEach((line) => [line.net, line.vat, line.gross]
+    .forEach((value) => assertCents(value, "line amount", { min: -Number.MAX_SAFE_INTEGER })));
   return addByRate(document.lines.map((line) => ({
     vatRateBp: line.vatRateBp, net: sign * Math.abs(line.net), vat: sign * Math.abs(line.vat),
     gross: sign * Math.abs(line.gross),

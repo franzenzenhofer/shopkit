@@ -4,6 +4,31 @@ import {
   journalCsvRows, journalPostings, toCsv, type ChartOfAccounts, type JournalDocument,
 } from "../src/accounting/index.ts";
 
+describe("hardening", () => {
+  const code = (run: () => unknown): string => {
+    try { run(); } catch (error) { return (error as { code?: string }).code ?? "other"; }
+    return "none";
+  };
+  it("formatCents refuses non-integer cents", () => {
+    expect(code(() => formatCents(12.5))).toBe("money_not_cents");
+    expect(code(() => formatCents(Number.NaN))).toBe("money_not_cents");
+  });
+  it("buildJournal refuses a line where net + vat is not gross", () => {
+    const doc: JournalDocument = { kind: "invoice", number: "R1", date: "2026-12-16", text: "x",
+      lines: [{ category: "goods", vatRateBp: 2000, net: 1000, vat: 199, gross: 1200 }] };
+    expect(code(() => buildJournal([doc]))).toBe("journal_line_unbalanced");
+  });
+  it("a category named like an Object member falls back to the fallback account", () => {
+    const doc: JournalDocument = { kind: "invoice", number: "R1", date: "2026-12-16", text: "x",
+      lines: [{ category: "constructor", vatRateBp: 2000, net: 1000, vat: 200, gross: 1200 }] };
+    expect(buildJournal([doc])[0]?.contraAccount).toBe("4000");
+  });
+  it("documentTotals refuses fractional cents", () => {
+    expect(code(() => documentTotals({ kind: "invoice", lines: [{ vatRateBp: 2000, net: 10.5, vat: 2, gross: 12.5 }] })))
+      .toBe("money_not_cents");
+  });
+});
+
 describe("csv", () => {
   it("quotes per RFC 4180 with CRLF", () => {
     expect(toCsv([["a", 'say "hi"', "x,y", "line\nbreak"], [1, null, undefined, true]])).toBe(

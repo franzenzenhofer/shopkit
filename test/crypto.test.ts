@@ -5,6 +5,18 @@ import {
 } from "../src/crypto/index.ts";
 import { isKitError } from "../src/errors/index.ts";
 
+describe("hardening", () => {
+  it("safeEqual is false for non-string input instead of throwing", () => {
+    expect(safeEqual("a", undefined as unknown as string)).toBe(false);
+    expect(safeEqual(null as unknown as string, "a")).toBe(false);
+  });
+  it("hmac with an empty secret is a KitError", async () => {
+    let code = "none";
+    try { await hmacSha256Hex("", "x"); } catch (error) { code = isKitError(error) ? error.code : "other"; }
+    expect(code).toBe("crypto_empty_secret");
+  });
+});
+
 describe("sha256Hex (FIPS 180-2 vectors)", () => {
   it("hashes the empty string", async () => {
     expect(await sha256Hex("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");

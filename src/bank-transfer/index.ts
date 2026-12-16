@@ -1,3 +1,4 @@
+import { validateBic, validateIban } from "../checkout/index.ts";
 import { fail } from "../errors/index.ts";
 
 const DAY_MS = 86_400_000;
@@ -42,9 +43,17 @@ export const transferReference = (orderNumber: string | number): string => {
 };
 
 const assertCents = (value: number, name: string): void => {
-  if (!Number.isInteger(value) || value < 0) {
+  if (!Number.isSafeInteger(value) || value < 0) {
     fail({ code: "transfer_bad_amount", message: `${name} must be a non-negative integer (cents), got ${value}.`, fix: "Pass integer cents." });
   }
+};
+
+const assertClock = (value: number): number => {
+  if (!Number.isFinite(value)) {
+    fail({ code: "transfer_bad_time", message: `${String(value)} is not a finite timestamp.`,
+      fix: "Pass milliseconds since the epoch, for example Date.now()." });
+  }
+  return value;
 };
 
 /** Payment instructions for one order, with the due moment `dueDays` after `now`. */
@@ -53,9 +62,13 @@ export const bankInstructions = (input: BankInstructionsInput): BankInstructions
   if (!Number.isFinite(input.dueDays) || input.dueDays < 0) {
     fail({ code: "transfer_bad_due_days", message: `dueDays must be 0 or more, got ${input.dueDays}.`, fix: "Pass a number of days such as 14." });
   }
+  const iban = validateIban(input.iban);
+  if (!iban.ok) fail({ code: "transfer_bad_iban", message: iban.error.message, fix: iban.error.fix });
+  const bic = validateBic(input.bic);
+  if (!bic.ok) fail({ code: "transfer_bad_bic", message: bic.error.message, fix: bic.error.fix });
   return {
     iban: input.iban, bic: input.bic, holder: input.holder, amount: input.amount, reference: input.reference,
-    dueAt: (input.now ?? Date.now()) + input.dueDays * DAY_MS,
+    dueAt: assertClock(input.now ?? Date.now()) + input.dueDays * DAY_MS,
   };
 };
 
@@ -67,4 +80,7 @@ export const matchTransfer = (expected: number, received: number): TransferMatch
 };
 
 /** True once the due moment has passed (the due moment itself is still in time). `now` defaults to Date.now(). */
-export const isOverdue = (dueAt: number, now: number = Date.now()): boolean => now > dueAt;
+export const isOverdue = (dueAt: number, now: number = Date.now()): boolean => {
+  assertClock(dueAt);
+  return assertClock(now) > dueAt;
+};

@@ -58,6 +58,18 @@ describe("transition", () => {
   });
 });
 
+describe("corrupt order state", () => {
+  it("refuses a refund when refunded is negative (would exceed the total)", () => {
+    const bad = order("paid", -500);
+    expect(errorOf(() => transition(bad, { type: "refund", amount: 10500 }))?.code).toBe("invalid_order_state");
+    expect(errorOf(() => refundableAmount(bad))?.code).toBe("invalid_order_state");
+  });
+  it("gives a KitError for an unknown status", () => {
+    const bad = { ...order("paid"), status: "shipped" as OrderStatus };
+    expect(errorOf(() => transition(bad, { type: "fulfil" }))?.code).toBe("invalid_order_state");
+  });
+});
+
 describe("refund helpers", () => {
   it("knows what can be refunded", () => {
     expect(refundableAmount(order("paid"))).toBe(10000);

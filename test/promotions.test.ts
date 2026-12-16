@@ -17,6 +17,23 @@ const reasonOf = (promotion: Promotion, usage = {}): string => {
   return result.ok ? "ok" : result.reason;
 };
 
+describe("bad definitions", () => {
+  it("percent with 3 decimals is promo_bad_definition, a NaN clock is refused", () => {
+    const code = (run: () => unknown): string => {
+      try { run(); } catch (error) { return isKitError(error) ? error.code : "other"; }
+      return "none";
+    };
+    expect(code(() => applyPromotion(totals, { ...base, value: 10.005 }, { now: NOW }))).toBe("promo_bad_definition");
+    expect(code(() => applyPromotion(totals, { ...base, validTo: NOW - 1 }, { now: Number.NaN }))).toBe("promo_bad_time");
+  });
+  it("lines with a repeated id are discounted by their own share", () => {
+    const twin = { lines: [{ id: "a", gross: 1000, rateBp: 2000 }, { id: "a", gross: 3000, rateBp: 2000 }] };
+    const result = applyPromotion(twin, { ...base, value: 10 }, { now: NOW });
+    expect(result.ok && result.discount).toBe(400);
+    expect(result.ok && result.lines.map((line) => line.discount)).toEqual([100, 300]);
+  });
+});
+
 describe("normalizeCode", () => {
   it("trims and upper-cases", () => {
     expect(normalizeCode("  save10 ")).toBe("SAVE10");

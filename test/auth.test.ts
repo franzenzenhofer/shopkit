@@ -10,6 +10,45 @@ import type { RateState } from "../src/auth/index.ts";
 const SECRET = "test-secret";
 const NOW = 1_800_000_000;
 
+const codeOf = async (run: () => unknown): Promise<string> => {
+  try { await run(); } catch (error) { return (error as { code?: string }).code ?? "other"; }
+  return "none";
+};
+
+describe("hardening", () => {
+  it("verifyValue accepts only the canonical expiry text", async () => {
+    const [body, , sig] = (await signValue(SECRET, "hi", 2000)).split(".");
+    expect(await verifyValue(SECRET, `${body}.2e3.${sig}`, 1)).toEqual({ ok: false, reason: "malformed" });
+    expect(await verifyValue(SECRET, `${body}. 2000.${sig}`, 1)).toEqual({ ok: false, reason: "malformed" });
+  });
+  it("parseCookies keeps cookies named like Object.prototype members", () => {
+    expect(parseCookies("constructor=1; toString=2; a=3")).toMatchObject({ constructor: "1", toString: "2", a: "3" });
+    expect(readCookie("constructor=1", "constructor")).toBe("1");
+  });
+  it("serializeCookie rejects a non-finite Max-Age and SameSite=None without Secure", () => {
+    expect(() => serializeCookie("a", "b", { maxAgeSec: Number.NaN })).toThrow(expect.objectContaining({ code: "cookie_invalid" }));
+    expect(() => serializeCookie("a", "b", { maxAgeSec: 5, sameSite: "None", secure: false }))
+      .toThrow(expect.objectContaining({ code: "cookie_invalid" }));
+  });
+  it("verifyCsrfToken returns false (never throws) for a missing token", async () => {
+    expect(await verifyCsrfToken(SECRET, "s1", undefined as unknown as string)).toBe(false);
+    expect(await verifyCsrfToken(SECRET, "s1", null as unknown as string)).toBe(false);
+  });
+  it("csrf needs a non-empty secret and session id", async () => {
+    expect(await codeOf(() => deriveCsrfToken(SECRET, ""))).toBe("csrf_bad_input");
+    expect(await codeOf(() => deriveCsrfToken("", "s1"))).toBe("csrf_bad_input");
+  });
+  it("signing with an empty secret is a KitError, not a raw DataError", async () => {
+    expect(await codeOf(() => signValue("", "x", NOW))).toBe("crypto_empty_secret");
+  });
+  it("rate limit rejects a window of 0 and stored states with a negative count", () => {
+    expect(() => decideRateLimit({ start: 5, count: 99 }, 5, { limit: 3, windowSec: 0 }))
+      .toThrow(expect.objectContaining({ code: "rate_limit_bad_rule" }));
+    expect(decodeRateState('{"start":0,"count":-100}')).toBeUndefined();
+    expect(decodeRateState('{"start":-1,"count":1}')).toBeUndefined();
+  });
+});
+
 describe("signValue / verifyValue", () => {
   it("round-trips a payload", async () => {
     const token = await signValue(SECRET, "user:42 Grüße", NOW + 60);

@@ -13,7 +13,11 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@franzai/shopkit": ["./src/index.ts"],
+      "@franzai/shopkit/*": ["./src/*/index.ts"]
+    }
   },
-  "include": ["src", "test", "cli"]
+  "include": ["src", "test", "cli", "examples", "docs/recipes-src"]
 }

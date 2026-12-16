@@ -1,6 +1,6 @@
 {
   "name": "@franzai/shopkit",
-  "version": "0.2.0-beta.1",
+  "version": "0.2.0",
   "description": "Functional TypeScript building blocks for small online shops: money, VAT, carts, vouchers, orders, FranzPay play-money payments, bank transfer, storage, HTTP, catalog, inventory, search, mail, jobs, accounting, AI tools. No UI, zero runtime dependencies.",
   "type": "module",
   "license": "MIT",
@@ -21,7 +21,9 @@
     "dist-cli",
     "docs",
     "skills",
+    "examples",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "exports": {
@@ -39,8 +41,10 @@
     "lint": "eslint .",
     "test": "vitest run --maxWorkers=4",
     "build": "node scripts/gen-index.mjs && node scripts/clean-dist.mjs && tsc -p tsconfig.build.json && tsc -p tsconfig.cli.json",
-    "gates": "npm run typecheck && npm run lint && npm run test && npm run build",
-    "pack:kit": "npm run gates && npm pack"
+    "gates": "npm run typecheck && npm run lint && npm run check:recipes && npm run test && npm run build",
+    "pack:kit": "npm run gates && npm pack",
+    "smoke": "node scripts/consumer-smoke.mjs",
+    "check:recipes": "node scripts/check-recipes.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

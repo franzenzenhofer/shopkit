@@ -27,6 +27,10 @@ const assertCookie = (name: string, value: string): void => {
 /** A `Set-Cookie` header value. Defaults: Path=/, HttpOnly, Secure, SameSite=Lax. */
 export const serializeCookie = (name: string, value: string, options: CookieOptions): string => {
   assertCookie(name, value);
+  if (!Number.isFinite(options.maxAgeSec) || (options.sameSite === "None" && options.secure === false)) {
+    fail({ code: "cookie_invalid", message: "Max-Age must be a finite number and SameSite=None needs Secure.",
+      fix: "Pass maxAgeSec in seconds and leave secure on (the default) for SameSite=None." });
+  }
   const path = options.path ?? "/";
   if (!ATTRIBUTE.test(path) || (options.domain !== undefined && !ATTRIBUTE.test(options.domain))) {
     fail({ code: "cookie_invalid", message: "Cookie path or domain is not valid.", fix: "Use a plain path like '/'." });
@@ -42,7 +46,7 @@ export const clearCookie = (name: string, path = "/"): string =>
 
 /** All cookies of a `Cookie` request header as a name/value record (first occurrence wins). */
 export const parseCookies = (header: string | null | undefined): Readonly<Record<string, string>> => {
-  const result: Record<string, string> = {};
+  const result: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const part of (header ?? "").split(";")) {
     const at = part.indexOf("=");
     if (at < 1) continue;

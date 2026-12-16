@@ -30,3 +30,9 @@ Puts money back (store credit); never above `initial`; a used-up voucher becomes
 ## effectiveStatus(voucher, now)
 `"expired"` for an active voucher past `expiresAt`, otherwise the stored status.
 The stored `status` is never changed to `expired` for you; derive it with `effectiveStatus` or `voucherSummary`.
+
+## Saving vouchers safely
+These functions are pure: they return the new voucher, they do not save it. Two redemptions at the same moment can both
+start from the same balance. Save with a version check (for example `update` or `put` with `expectedVersion` from
+`@franzai/shopkit/store`), so the second write fails with `store_conflict` and is retried on the new balance.
+The same applies to magic-link tokens in `auth`: mark a token id as used in your store before you log the user in.
