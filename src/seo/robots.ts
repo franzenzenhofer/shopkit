@@ -36,6 +36,9 @@ const assertSitemap = (url: string): string => {
  */
 export const robotsTxt = (input: RobotsInput = {}): string => {
   const agent = input.userAgent ?? "*";
+  if (!/^[A-Za-z0-9_*.\/ -]+$/.test(agent)) {
+    fail({ code: "seo_robots_agent", message: `User agent "${agent}" is not one crawler name.`, fix: 'Pass a name like "Googlebot" or "*".' });
+  }
   const allow = (input.allow ?? []).map((path) => `Allow: ${assertPath(path)}`);
   const disallow = (input.disallow ?? []).map((path) => `Disallow: ${assertPath(path)}`);
   const rules = [...allow, ...disallow];

@@ -1,3 +1,4 @@
+import { base64urlDecode, base64urlEncode } from "../crypto/index.ts";
 import { fail } from "../errors/index.ts";
 
 export interface PageOptions<T> {
@@ -17,23 +18,12 @@ export interface Page<T> {
 
 export const MAX_PAGE_SIZE = 500;
 
-const toBase64Url = (text: string): string => {
-  const binary = String.fromCharCode(...new TextEncoder().encode(text));
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-};
-
-const fromBase64Url = (cursor: string): string => {
-  const base64 = cursor.replace(/-/g, "+").replace(/_/g, "/");
-  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
-  return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
-};
-
 const badCursor = (): never => fail({ code: "search_invalid_cursor", message: "The cursor is not valid for this list.",
   fix: "Use the nextCursor of the previous page unchanged, or start again without a cursor." });
 
 const decode = (cursor: string): { readonly k?: string; readonly o?: number } => {
   try {
-    const parsed: unknown = JSON.parse(fromBase64Url(cursor));
+    const parsed: unknown = JSON.parse(base64urlDecode(cursor) ?? "");
     if (parsed !== null && typeof parsed === "object") return parsed as { k?: string; o?: number };
   } catch {
     return badCursor();
@@ -63,5 +53,5 @@ export const paginate = <T>(items: readonly T[], options: PageOptions<T>): Page<
   const last = page[page.length - 1];
   if (end >= items.length || last === undefined) return { items: page, total: items.length };
   const payload = options.keyOf === undefined ? { o: end } : { k: options.keyOf(last) };
-  return { items: page, nextCursor: toBase64Url(JSON.stringify(payload)), total: items.length };
+  return { items: page, nextCursor: base64urlEncode(JSON.stringify(payload)), total: items.length };
 };

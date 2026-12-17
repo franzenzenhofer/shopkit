@@ -1,18 +1,11 @@
 import { KitError, fail } from "../errors/index.ts";
-import { domainOf, localPartOf } from "./address.ts";
-import { buildRawMessage } from "./raw.ts";
+import { domainOf, isInternal, localPartOf } from "./address.ts";
+import { assertMailMessage, buildRawMessage, type MailMessage } from "./raw.ts";
 import { isQuotaError } from "./retry.ts";
 
 const MAX_ERROR_BODY = 200;
 
-export interface MailMessage {
-  readonly from: { readonly address: string; readonly name?: string };
-  readonly to: string;
-  readonly subject: string;
-  readonly text: string;
-  readonly html: string;
-  readonly headers?: Readonly<Record<string, string>>;
-}
+export type { MailMessage };
 
 export interface SentMail {
   readonly messageId: string;
@@ -46,6 +39,7 @@ const errorText = (error: unknown): string => {
  */
 export const cloudflareTransport = (binding: CloudflareEmailBinding): Transport => ({
   send: async (message) => {
+    assertMailMessage(message);
     try {
       const result = await binding.send({
         from: { email: message.from.address, ...(message.from.name === undefined ? {} : { name: message.from.name }) },
@@ -69,6 +63,8 @@ export interface HttpMailboxTransportOptions {
   /** Mailbox API base URL, e.g. https://mail.example.org */
   readonly baseUrl: string;
   readonly serviceToken: string;
+  /** Domains whose mailboxes this API holds. Default: only the domain of the sender address. */
+  readonly domains?: readonly string[];
   readonly fetch?: typeof fetch;
   /** Clock for the Date header (ms). Default Date.now. */
   readonly now?: () => number;
@@ -76,10 +72,20 @@ export interface HttpMailboxTransportOptions {
   readonly uuid?: () => string;
 }
 
+/** The API knows mailboxes by the part before the "@" only, so the domain must be checked here. */
+const mailboxPath = (message: MailMessage, domains: readonly string[]): string => {
+  const local = localPartOf(message.to);
+  if (isInternal(message.to, domains) && !/^\.+$/.test(local)) return encodeURIComponent(local);
+  return fail({
+    code: "mail_foreign_domain", internal: true, message: `'${message.to}' has no mailbox here (domains: ${domains.join(", ")}).`,
+    fix: "Send it through another transport, or add its domain to `domains` if the mailbox API really holds it.",
+  });
+};
+
 /**
  * Transport that APPENDs the raw message into the recipient's INBOX through an HTTP mailbox API
  * (`POST /v1/mailboxes/<localpart>/folders/INBOX/messages`, Content-Type message/rfc822, Bearer service token).
- * No Cloudflare Email Service involved, so no daily quota. Unknown mailbox -> `mail_unknown_mailbox` (permanent).
+ * No Cloudflare Email Service involved, so no daily quota. Other domains -> `mail_foreign_domain`. Unknown mailbox -> `mail_unknown_mailbox` (permanent).
  */
 export const httpMailboxTransport = (options: HttpMailboxTransportOptions): Transport => ({
   send: async (message) => {
@@ -89,7 +95,7 @@ export const httpMailboxTransport = (options: HttpMailboxTransportOptions): Tran
     const raw = buildRawMessage({
       ...message, messageId, date: new Date((options.now ?? Date.now)()), boundary: `=_shopkit_${uuid()}`,
     });
-    const mailbox = encodeURIComponent(localPartOf(message.to));
+    const mailbox = mailboxPath(message, options.domains ?? [domainOf(message.from.address)]);
     const response = await doFetch(`${options.baseUrl.replace(/\/$/, "")}/v1/mailboxes/${mailbox}/folders/INBOX/messages`, {
       method: "POST",
       headers: { authorization: `Bearer ${options.serviceToken}`, "content-type": "message/rfc822" },

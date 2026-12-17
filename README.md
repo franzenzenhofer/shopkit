@@ -89,6 +89,7 @@ Every export with an example: `docs/llms.md` (in the package too).
 
 **AI and analytics**
 - `ai`: OpenRouter chat, tool calls with JSON Schema validation, a tool loop, cost tracking.
+- `time`: one clock check for milliseconds and unix seconds.
 - `analytics`: funnel, period buckets, forecast, anomalies, FAQ search, budgets.
 
 ## For coding agents

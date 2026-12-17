@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SECRET_PATTERNS = [
-  /sk_(live|test)_[A-Za-z0-9]{12,}/, /pk_(live|test)_[A-Za-z0-9]{12,}/, /whsec_[A-Za-z0-9]{16,}/,
+  /[sp]k_(live|test|fes)_[A-Za-z0-9]{12,}/, /wt_fes_[A-Za-z0-9]{12,}/, /whsec_[A-Za-z0-9]{16,}/,
   /sk-or-v1-[a-f0-9]{20,}/, /sk-ant-[A-Za-z0-9_-]{20,}/, /AKIA[0-9A-Z]{16}/, /ghp_[A-Za-z0-9]{30,}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /xox[bp]-[A-Za-z0-9-]{20,}/, /\b[a-f0-9]{32}\b(?=.*(account|zone))/i,
 ];

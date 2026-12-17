@@ -16,7 +16,8 @@ functions; clock, fetch and ids are parameters. Import: `@franzai/shopkit/mail`.
 ## Raw message
 - `buildRawMessage({ from: { address, name? }, to, subject, text, html, headers?, messageId, date, boundary })` -
   RFC 822 multipart/alternative, UTF-8 base64 parts, RFC 2047 subject and name, CRLF. Header-injection safe
-  (`mail_header_invalid` for line breaks, bad addresses, reserved or non-ASCII extra headers).
+  (`mail_header_invalid` for line breaks, bad addresses, reserved or non-ASCII extra headers;
+  Cc, Bcc, Sender and Return-Path are reserved).
 - Helpers: `encodeHeaderText`, `formatMailbox`, `foldHeader`, `base64Body`, `isAscii`, `formatRfc5322Date`.
 
 ## Daily caps in a time zone (DST safe)
@@ -34,10 +35,12 @@ functions; clock, fetch and ids are parameters. Import: `@franzai/shopkit/mail`.
 
 ## Transports
 `Transport = { send(message: MailMessage): Promise<{ messageId }> }` with `MailMessage = { from, to, subject, text,
-html, headers? }`. Errors are KitErrors: `mail_quota_exceeded`, `mail_unknown_mailbox` (permanent), `mail_send_failed`.
+html, headers? }`. Errors are KitErrors: `mail_quota_exceeded`, `mail_unknown_mailbox` and
+`mail_foreign_domain` (both permanent), `mail_header_invalid`, `mail_send_failed`.
 - `cloudflareTransport(env.EMAIL)` - Cloudflare Email Service binding, `send({ from: { email, name }, to, subject, text, html, headers })`.
-- `httpMailboxTransport({ baseUrl, serviceToken, fetch?, now?, uuid? })` - appends the raw message to
-  `/v1/mailboxes/<localpart>/folders/INBOX/messages` (internal mailboxes, no quota).
+- `httpMailboxTransport({ baseUrl, serviceToken, domains?, fetch?, now?, uuid? })` - appends the raw message to
+  `/v1/mailboxes/<localpart>/folders/INBOX/messages` (internal mailboxes, no quota). The API sees only the part before
+  the @, so mail to a domain not in `domains` (default: the sender's domain) is refused.
 
 ```ts
 const transport = isInternal(to, internalDomains) ? mailbox : cloudflareTransport(env.EMAIL);
@@ -46,7 +49,7 @@ try {
     headers: listUnsubscribeHeaders({ url: "https://shop.example/u/abc" }) });
 } catch (error) {
   const plan = planRetry({ now: Date.now(), failedAttempts: attempts, error: String(error),
-    permanent: isKitError(error) && error.code === "mail_unknown_mailbox" });
+    permanent: isKitError(error) && ["mail_unknown_mailbox", "mail_foreign_domain"].includes(error.code) });
 }
 ```
 

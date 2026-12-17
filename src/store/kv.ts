@@ -1,5 +1,5 @@
 import type { DocStore, ListOptions, ListPage, PutOptions, DeleteOptions, StoredItem, Versioned } from "./types.ts";
-import { assertExpectedVersion, conflict, decodeRecord, encodeRecord, listLimit, nextVersion } from "./types.ts";
+import { checkVersion, decodeRecord, encodeRecord, listLimit, nextVersion } from "./types.ts";
 
 /** The part of a Cloudflare KV namespace binding the adapter uses. */
 export interface KvNamespaceLike {
@@ -39,11 +39,8 @@ export const kvStore = <T>(kv: KvNamespaceLike, options: KvStoreOptions = {}): D
       return { doc, version };
     },
     async delete(id, deleteOptions?: DeleteOptions) {
-      assertExpectedVersion(deleteOptions?.expectedVersion);
       const current = await read(id);
-      if (deleteOptions?.expectedVersion !== undefined && deleteOptions.expectedVersion !== (current?.version ?? 0)) {
-        return conflict(id, deleteOptions.expectedVersion, current?.version);
-      }
+      checkVersion(id, current?.version, deleteOptions?.expectedVersion);
       if (current === undefined) return false;
       await kv.delete(base + id);
       return true;

@@ -16,7 +16,8 @@ import { newJob, transition, claimDecision, backoffSchedule } from "@franzai/sho
 ## State machine
 Statuses: `queued`, `running`, `done`, `failed` (waiting for retry), `dead` (given up).
 - `newJob(runAt)` - a queued job.
-- `claimDecision(job, now)` - `{ claimable, reason }`; reasons `due`, `lease_expired`, `not_due`, `leased`, `finished`.
+- `claimDecision(job, now, policy?)` - `{ claimable, reason }`; reasons `due`, `lease_expired`, `not_due`, `leased`, `finished`,
+  `attempts_used` (the worker crashed in every attempt: send the event `fail`, the job becomes `dead`).
 - `transition(job, event, now, policy?)` - events `claim` (with `leaseSeconds`), `succeed`, `fail`, `requeue` (dead only).
   Illegal moves throw a `KitError` (`jobs.illegal_transition`).
 

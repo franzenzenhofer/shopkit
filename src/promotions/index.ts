@@ -5,6 +5,7 @@
 import { fail } from "../errors/index.ts";
 import { addAll, allocate, assertCents, percentOf, type Cents } from "../money/index.ts";
 import { splitGross } from "../tax/index.ts";
+import { assertMillis } from "../time/index.ts";
 
 export interface Promotion {
   readonly code: string;
@@ -33,7 +34,7 @@ export interface PromotionLine {
 }
 
 export interface PromotionUsage {
-  /** Redemptions so far, counted by you. */
+  /** Redemptions so far, counted by you. Required when the promotion has the matching limit. */
   readonly totalUses?: number;
   readonly customerUses?: number;
 }
@@ -101,6 +102,27 @@ const assertPromotion = (promotion: Promotion): void => {
   }
 };
 
+/** A limit that is not a number would never be reached: refuse the definition instead. */
+const assertLimits = (promotion: Promotion): void => {
+  for (const field of ["minOrder", "validFrom", "validTo", "maxUses", "perCustomerLimit"] as const) {
+    const value = promotion[field];
+    if (value != null && !Number.isFinite(value)) {
+      fail({ code: "promo_bad_definition", message: `Promotion ${promotion.code} has an invalid ${field} ${String(value)}.`,
+        fix: `Pass a number for ${field}, or leave it out.` });
+    }
+  }
+};
+
+/** True when the limit is reached. A limit without a count cannot be checked, so it throws instead of passing. */
+const usedUp = (limit: number | null | undefined, uses: number | undefined, field: keyof PromotionUsage): boolean => {
+  if (limit == null) return false;
+  if (uses === undefined || !Number.isSafeInteger(uses) || uses < 0) {
+    return fail({ code: "promo_usage_missing", message: `This promotion has a use limit, but usage.${field} is ${String(uses)}.`,
+      fix: `Count the redemptions in your store and pass usage: { ${field}: n } (0 for the first one).` });
+  }
+  return uses >= limit;
+};
+
 const grossOf = (lines: readonly PromotionLine[]): Cents => addAll(lines.map((line) => assertCents(line.gross, `gross of ${line.id}`)));
 
 /**
@@ -109,16 +131,15 @@ const grossOf = (lines: readonly PromotionLine[]): Cents => addAll(lines.map((li
  */
 export const validatePromotion = (promotion: Promotion, orderGross: Cents, context: PromotionContext): Validation => {
   assertPromotion(promotion);
-  const { now, usage = {} } = context;
-  if (!Number.isFinite(now)) {
-    fail({ code: "promo_bad_time", message: `now ${String(now)} is not a finite number.`,
-      fix: "Pass the current time, for example Date.now()." });
-  }
+  assertLimits(promotion);
+  assertCents(orderGross, "orderGross");
+  const { usage = {} } = context;
+  const now = assertMillis(context.now, "now", "promo_bad_time");
   if (promotion.active === false) return refuse("inactive");
   if (promotion.validFrom != null && now < promotion.validFrom) return refuse("not_started");
   if (promotion.validTo != null && now > promotion.validTo) return refuse("expired");
-  if (promotion.maxUses != null && (usage.totalUses ?? 0) >= promotion.maxUses) return refuse("max_uses");
-  if (promotion.perCustomerLimit != null && (usage.customerUses ?? 0) >= promotion.perCustomerLimit) return refuse("customer_limit");
+  if (usedUp(promotion.maxUses, usage.totalUses, "totalUses")) return refuse("max_uses");
+  if (usedUp(promotion.perCustomerLimit, usage.customerUses, "customerUses")) return refuse("customer_limit");
   if (orderGross < (promotion.minOrder ?? 0)) return refuse("min_order");
   return { ok: true };
 };

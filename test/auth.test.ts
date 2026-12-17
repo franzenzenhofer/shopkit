@@ -85,9 +85,9 @@ describe("magic link", () => {
     expect(await verifyMagicLinkToken("x", t, NOW)).toEqual({ ok: false, reason: "bad_signature" });
   });
   it("rejects a validly signed token that is not a magic link payload", async () => {
-    const t = await signValue(SECRET, "plain text", NOW + 10);
+    const t = await signValue(SECRET, "plain text", NOW + 10, "magic-link");
     expect(await verifyMagicLinkToken(SECRET, t, NOW)).toEqual({ ok: false, reason: "malformed" });
-    const j = await signValue(SECRET, '{"s":1}', NOW + 10);
+    const j = await signValue(SECRET, '{"s":1}', NOW + 10, "magic-link");
     expect(await verifyMagicLinkToken(SECRET, j, NOW)).toEqual({ ok: false, reason: "malformed" });
   });
   it("builds the link URL", () => {

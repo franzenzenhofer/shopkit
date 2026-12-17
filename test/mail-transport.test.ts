@@ -49,6 +49,7 @@ describe("httpMailboxTransport against a local HTTP server", () => {
 
   it("appends the raw message to the lower-case local part's INBOX", async () => {
     const transport = httpMailboxTransport({ baseUrl: await ready, serviceToken: "tok", uuid: () => "fixed-uuid",
+      domains: ["example.com"],
       now: () => Date.UTC(2026, 11, 16, 19, 44, 6) });
     expect(await transport.send(message)).toEqual({ messageId: "<fixed-uuid@example.org>" });
     const hit = seen.at(-1);
@@ -78,7 +79,7 @@ describe("httpMailboxTransport live", () => {
   it.skipIf(env === undefined)("delivers to the test mailbox and reads the identical raw message back", async () => {
     const { url, token, to } = env as { url: string; token: string; to: string };
     const marker = `shopkit-test-${crypto.randomUUID()}`;
-    const transport = httpMailboxTransport({ baseUrl: url, serviceToken: token });
+    const transport = httpMailboxTransport({ baseUrl: url, serviceToken: token, domains: [to.split("@")[1] ?? ""] });
     const sent = await transport.send({ ...message, to, subject: `Grüße ${marker}`,
       text: `Hallo ${marker}`, html: `<p>Hallo ${marker}</p>` });
     const headers = { authorization: `Bearer ${token}` };

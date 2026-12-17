@@ -37,6 +37,7 @@ export const startCheckout = async () => {
 
 ## 2. Mark paid only after FranzPay confirms (success page AND webhook)
 ```ts
+import { fail } from "@franzai/shopkit/errors";
 import { confirmPayment, createFranzPay, verifyWebhook } from "@franzai/shopkit/franzpay";
 import { allowedEvents, transition } from "@franzai/shopkit/orders";
 import type { OrderState } from "@franzai/shopkit/orders";
@@ -50,8 +51,12 @@ const franzpay = createFranzPay({ secretKey: env.FRANZPAY_SECRET_KEY });
 
 /** Success page AND webhook end here. `order` is the one YOU loaded; save the result. Safe to run twice. */
 export const confirmAndPay = async (sessionId: string, order: ShopOrder): Promise<ShopOrder> => {
-  if (!allowedEvents(order).includes("pay")) return order; // already paid: a second delivery changes nothing
+  if (order.paymentId != null) return order; // already paid: a second delivery changes nothing
   const session = await confirmPayment(franzpay, sessionId, { amount: order.total, reference: order.id }); // throws if not paid / wrong
+  if (!allowedEvents(order).includes("pay")) { // for example cancelled while the buyer was on the payment page
+    fail({ code: "paid_but_closed", status: 409, internal: true, message: `Order ${order.id} is ${order.status}, but ${session.payment} was paid.`,
+      fix: "The money is there without an open order: tell a person, then refund it (recipe 5) or reopen the order." });
+  }
   return { ...transition(order, { type: "pay" }), paymentId: session.payment }; // recipe 5 needs paymentId for refunds
 };
 
@@ -69,14 +74,41 @@ export const onWebhook = async (request: Request, order: ShopOrder): Promise<Sho
 
 ## 3. Sell vouchers
 ```ts
+import { fail } from "@franzai/shopkit/errors";
+import { update } from "@franzai/shopkit/store";
+import type { DocStore } from "@franzai/shopkit/store";
 import { issueVoucher, redeem } from "@franzai/shopkit/vouchers";
+import type { Voucher } from "@franzai/shopkit/vouchers";
 
-const { voucher, event } = issueVoucher({ amount: 5000, currency: "EUR", now: Date.now(), validityDays: 3 * 365 });
-// store voucher + event (audit log); later at the till:
-const after = redeem(voucher, 1250, Date.now(), "till 1"); // { voucher, event }; partial redemption, expiry checked
+/** The voucher plus the ids of the till requests that were already taken off it. */
+export interface StoredVoucher extends Voucher {
+  readonly requests: readonly string[];
+}
 
-export const balanceAfter = after.voucher.balance; // 3750
-export const issued = event;
+/** Sell a voucher. `vouchers` is a strict store (`sqlStore`), never KV: a voucher is money. */
+export const sellVoucher = async (vouchers: DocStore<StoredVoucher>, amount: number): Promise<Voucher> => {
+  const { voucher } = issueVoucher({ amount, currency: "EUR", now: Date.now(), validityDays: 3 * 365 });
+  await vouchers.put(voucher.code, { ...voucher, requests: [] }, { expectedVersion: 0 }); // create only: a code is never overwritten
+  return voucher; // `issueVoucher` also returns an `event` for your audit log
+};
+
+export interface TillRequest {
+  readonly code: string;
+  readonly amount: number;
+  /** One id per sale, made by the till. A retry sends the same id and is not charged again. */
+  readonly requestId: string;
+}
+
+/** Take `amount` off at the till. Two tills at the same moment: `update` runs the second one again on the new balance. */
+export const payWithVoucher = async (vouchers: DocStore<StoredVoucher>, { code, amount, requestId }: TillRequest): Promise<number> => {
+  const saved = await update(vouchers, code, (voucher) => {
+    if (voucher === undefined) return fail({ code: "voucher_unknown", status: 404, message: "No such voucher.", fix: "Check the code." });
+    if (voucher.requests.includes(requestId)) return voucher;
+    const { voucher: next } = redeem(voucher, amount, Date.now(), requestId); // partial redemption, expiry checked
+    return { ...next, requests: [...voucher.requests, requestId] };
+  });
+  return saved.doc.balance;
+};
 ```
 
 ## 4. Bank transfer as a second payment method
@@ -117,13 +149,23 @@ interface ShopOrder extends OrderState {
 
 const franzpay = createFranzPay({ secretKey: env.FRANZPAY_SECRET_KEY });
 
-export const refundOrder = async (order: ShopOrder, requested: number): Promise<ShopOrder> => {
+/**
+ * `save` writes the order with the version you loaded (`orders.put(id, next, { expectedVersion })`). It runs BEFORE the
+ * money moves: of two refunds at the same moment the second one fails there and pays nothing out.
+ */
+export const refundOrder = async (
+  order: ShopOrder, requested: number, save: (next: ShopOrder) => Promise<unknown>,
+): Promise<ShopOrder> => {
   if (!canRefund(order)) return order;
   const amount = Math.min(requested, refundableAmount(order));
+  const next = transition(order, { type: "refund", amount }); // checks the amount BEFORE any money moves
+  await save(next);
   // `refunded` is part of the key: a retry stays one refund, a second refund of the same amount is a new one
   const idempotencyKey = `refund-${order.id}-${order.refunded}-${amount}`;
   await franzpay.createRefund({ payment: order.paymentId, amount, reason: "requested_by_customer", idempotencyKey });
-  return transition(order, { type: "refund", amount }); // partially_refunded or refunded
+  // if createRefund throws, the order says refunded but the money may still be there: send the same call again (same key),
+  // or let `reconcile` find it (refund_mismatch)
+  return next; // partially_refunded or refunded
 };
 ```
 
@@ -148,34 +190,45 @@ export const sendPaidMail = async (orderNumber: string, buyerEmail: string): Pro
 ## 7. An AI helper that may not move money alone
 ```ts
 import { createOpenRouter, defineTool, guardMoneyAction, runAgent } from "@franzai/shopkit/ai";
+import { fail } from "@franzai/shopkit/errors";
 
 interface RefundArgs {
   readonly orderId: string;
   readonly amount: number;
 }
 
-export const answerSupport = async (
-  question: string, refund: (orderId: string, amount: number) => Promise<unknown>,
-): Promise<string> => {
-  const refundTool = guardMoneyAction({ limit: 2500, amountOf: (args) => (args as RefundArgs).amount })(
+export interface SupportChat {
+  readonly question: string;
+  /** Orders of the customer who is LOGGED IN, from your session, never from the chat. */
+  readonly ownOrderIds: readonly string[];
+  /** Cents the AI already refunded to this customer without a person, from your database. */
+  readonly refundedByAi: number;
+  readonly refund: (orderId: string, amount: number) => Promise<unknown>;
+}
+
+export const answerSupport = async (chat: SupportChat): Promise<string> => {
+  // one guard per conversation: it adds up all refunds, so many small ones reach the limit too
+  const guard = guardMoneyAction({ limit: 2500, movedBefore: chat.refundedByAi, amountOf: (args) => (args as RefundArgs).amount });
+  const refundTool = guard(
     defineTool<RefundArgs>({
       name: "refund_order",
       description: "Refund part of an order",
       parameters: {
-        type: "object", required: ["orderId", "amount"],
+        type: "object", required: ["orderId", "amount"], additionalProperties: false,
         properties: { orderId: { type: "string" }, amount: { type: "integer", minimum: 1 } },
       },
-      run: (args) => refund(args.orderId, args.amount),
+      run: (args) => chat.ownOrderIds.includes(args.orderId) ? chat.refund(args.orderId, args.amount)
+        : fail({ code: "not_your_order", message: "This order does not belong to the customer.", fix: "Ask for one of their own orders." }),
     }),
   );
   const result = await runAgent({
     client: createOpenRouter({ apiKey: env.OPENROUTER_API_KEY }),
     system: "You are the shop's support agent.",
-    messages: [{ role: "user", content: question }],
+    messages: [{ role: "user", content: chat.question }],
     tools: [refundTool],
     maxSteps: 5,
   });
-  // result.steps[n].needsApproval is true when the amount was above the limit: route it to a person
+  // result.steps[n].needsApproval is true when the limit was reached: route it to a person
   return result.text;
 };
 ```
@@ -185,9 +238,9 @@ Above the limit the tool does not run: it returns an approval request and the st
 Carts live in `kvStore` (cheap, eventually consistent); orders live in `sqlStore` (strict versions). The price always
 comes from your catalog, never from the request. Errors become JSON answers through `errorResponse`.
 ```ts
-import { addItem, cartTotals, emptyCart } from "@franzai/shopkit/cart";
-import type { Cart, CartTotals } from "@franzai/shopkit/cart";
-import { priceOf, skuFor } from "@franzai/shopkit/catalog";
+import { addItem, cartTotals, repriceCart, emptyCart } from "@franzai/shopkit/cart";
+import type { Cart, CartItemInput, CartTotals } from "@franzai/shopkit/cart";
+import { isAvailable, priceOf, skuFor } from "@franzai/shopkit/catalog";
 import type { Product } from "@franzai/shopkit/catalog";
 import { newId } from "@franzai/shopkit/codes";
 import { fail } from "@franzai/shopkit/errors";
@@ -206,8 +259,14 @@ interface StoredOrder extends OrderState {
   readonly lines: CartTotals["lines"];
 }
 
-const products: Readonly<Record<string, Product>> = {
-  tea: { slug: "tea", name: "Green tea", price: 890, rateBp: 1000, active: true },
+const products: ReadonlyMap<string, Product> = new Map([
+  ["tea", { slug: "tea", name: "Green tea", price: 890, rateBp: 1000, active: true }],
+]);
+
+/** Today's price of a product that is on sale, undefined for everything else. */
+const itemOf = (sku: string): CartItemInput | undefined => {
+  const product = [...products.values()].find((candidate) => skuFor(candidate.slug) === sku);
+  return product !== undefined && isAvailable(product, { variantId: sku }) ? priceOf(product, sku) : undefined;
 };
 
 const ADD_SCHEMA = {
@@ -222,17 +281,20 @@ const cartAt = async (carts: DocStore<Cart>, id: string): Promise<Cart> =>
 
 const addToCart = async (request: Request, carts: DocStore<Cart>, id: string): Promise<Response> => {
   const body = await readJson<{ slug: string; quantity: number }>(request, ADD_SCHEMA);
-  const product = products[body.slug] ?? fail({ code: "unknown_product", status: 404, message: `No product ${body.slug}.`, fix: "Use a slug from your catalog." });
-  const priced = priceOf(product, skuFor(product.slug)); // the price comes from YOUR catalog, never from the request
+  const product = products.get(body.slug);
+  // the price comes from YOUR catalog, never from the request
+  const priced = (product === undefined ? undefined : itemOf(skuFor(product.slug)))
+    ?? fail({ code: "unknown_product", status: 404, message: "This product is not on sale.", fix: "Use a slug from your catalog." });
+  await cartAt(carts, id); // only carts the server created
   const saved = await update(carts, id, (current) => addItem(current ?? emptyCart(), priced, body.quantity, { maxQuantity: 20 }));
   return json(cartTotals(saved.doc));
 };
 
 const checkout = async (carts: DocStore<Cart>, orders: DocStore<StoredOrder>, id: string): Promise<Response> => {
-  const totals = cartTotals(await cartAt(carts, id));
+  const totals = cartTotals(repriceCart(await cartAt(carts, id), itemOf, { maxQuantity: 20 })); // today's prices, still on sale?
   if (totals.count === 0) fail({ code: "cart_empty", status: 400, message: "The cart is empty.", fix: "Add an item first." });
-  const order: StoredOrder = { id: newId("ord"), status: "awaiting_payment", total: totals.gross, refunded: 0, lines: totals.lines };
-  await orders.put(order.id, order, { expectedVersion: 0 }); // create only
+  const order: StoredOrder = { id: id.replace(/^cart/, "ord"), status: "awaiting_payment", total: totals.gross, refunded: 0, lines: totals.lines };
+  await orders.put(order.id, order, { expectedVersion: 0 }); // create only: one cart is one order, a second click is a conflict
   return json(order, { status: 201 });
 };
 
@@ -274,26 +336,32 @@ import { confirmPayment, createFranzPay } from "@franzai/shopkit/franzpay";
 import { franzpayWebhookHandler } from "@franzai/shopkit/http";
 import { allowedEvents, transition } from "@franzai/shopkit/orders";
 import type { OrderState } from "@franzai/shopkit/orders";
-import { kvStore, update } from "@franzai/shopkit/store";
-import type { KvNamespaceLike } from "@franzai/shopkit/store";
+import { sqlStore, update } from "@franzai/shopkit/store";
+import type { D1Like } from "@franzai/shopkit/store";
 
 interface ShopOrder extends OrderState {
   readonly id: string;
+  /** Set when paid; recipe 5 needs it for refunds. */
+  readonly paymentId?: string | null;
 }
 
 interface Env {
   readonly FRANZPAY_SECRET_KEY: string;
   readonly FRANZPAY_WEBHOOK_SECRET: string;
-  readonly ORDERS: KvNamespaceLike;
+  readonly DB: D1Like;
 }
 
 const missing = (what: string): never => fail({ code: "webhook_unknown_order", message: `No order for ${what}.`,
   fix: "Check that checkout sessions are created with clientReferenceId = your order id." });
 
+/** Cancelled while the buyer was on the payment page: the money is there, so a person must hear about it. */
+const paidButClosed = (order: ShopOrder, payment: string | null): never => fail({ code: "paid_but_closed", status: 409, internal: true,
+  message: `Order ${order.id} is ${order.status}, but ${String(payment)} was paid.`, fix: "Refund it (recipe 5) or reopen the order." });
+
 export default {
   fetch: (request: Request, env: Env): Promise<Response> => {
     const franzpay = createFranzPay({ secretKey: env.FRANZPAY_SECRET_KEY });
-    const orders = kvStore<ShopOrder>(env.ORDERS, { prefix: "orders:" });
+    const orders = sqlStore<ShopOrder>(env.DB, { table: "shop_orders" }); // strict versions: orders are money, KV would lose one of two changes
     return franzpayWebhookHandler({
       secret: env.FRANZPAY_WEBHOOK_SECRET,
       onEvent: async (event) => {
@@ -301,11 +369,13 @@ export default {
         const sessionId = event.data.object.id;
         const reference = (await franzpay.getCheckoutSession(sessionId)).client_reference_id ?? missing(sessionId);
         const order = (await orders.get(reference))?.doc ?? missing(reference);
-        await confirmPayment(franzpay, sessionId, { amount: order.total, reference }); // throws: FranzPay retries
-        // idempotent: a second delivery finds the order already paid and changes nothing
-        await update(orders, reference, (current) =>
-          current === undefined ? missing(reference)
-            : allowedEvents(current).includes("pay") ? transition(current, { type: "pay" }) : current);
+        const { payment } = await confirmPayment(franzpay, sessionId, { amount: order.total, reference }); // throws: FranzPay retries
+        await update(orders, reference, (current) => {
+          if (current === undefined) return missing(reference);
+          if (current.paymentId != null) return current; // a second delivery changes nothing
+          return allowedEvents(current).includes("pay")
+            ? { ...transition(current, { type: "pay" }), paymentId: payment } : paidButClosed(current, payment);
+        });
       },
     })(request);
   },
@@ -318,7 +388,7 @@ Keep the inventory state in a strict store (`sqlStore`) so two buyers cannot tak
 import { addItem, cartTotals, emptyCart } from "@franzai/shopkit/cart";
 import { priceOf, skuFor } from "@franzai/shopkit/catalog";
 import type { Product } from "@franzai/shopkit/catalog";
-import { fail } from "@franzai/shopkit/errors";
+import { fail, isKitError } from "@franzai/shopkit/errors";
 import { commit, createInventory, expireReservations, release, reserve } from "@franzai/shopkit/inventory";
 import type { InventoryState } from "@franzai/shopkit/inventory";
 import { sqlStore, update } from "@franzai/shopkit/store";
@@ -327,35 +397,72 @@ import type { D1Like, DocStore } from "@franzai/shopkit/store";
 const HOLD_MS = 15 * 60_000;
 const STOCK_ID = "stock";
 
-const needState = (state: InventoryState | undefined): InventoryState =>
-  state ?? fail({ code: "stock_missing", message: "No stock record yet.", fix: "Run seedStock first." });
+/** The inventory plus the orders whose pieces left the shelf: a second payment message must not take them again. */
+export interface Stock {
+  readonly inventory: InventoryState;
+  readonly soldTo: readonly string[];
+}
 
-export const seedStock = (inventory: DocStore<InventoryState>): Promise<unknown> =>
-  inventory.put(STOCK_ID, createInventory({ [skuFor("tea")]: 40 }), { expectedVersion: 0 });
+const needStock = (stock: Stock | undefined): Stock =>
+  stock ?? fail({ code: "stock_missing", message: "No stock record yet.", fix: "Run seedStock first." });
+
+const change = (inventory: DocStore<Stock>, edit: (state: InventoryState) => InventoryState): Promise<unknown> =>
+  update(inventory, STOCK_ID, (stock) => ({ ...needStock(stock), inventory: edit(needStock(stock).inventory) }));
+
+export const seedStock = (inventory: DocStore<Stock>): Promise<unknown> =>
+  inventory.put(STOCK_ID, { inventory: createInventory({ [skuFor("tea")]: 40 }), soldTo: [] }, { expectedVersion: 0 });
 
 /** At checkout: price from the catalog, then hold the pieces. Throws `out_of_stock` (409) when short. */
-export const startCheckout = async (inventory: DocStore<InventoryState>, product: Product, quantity: number, orderId: string) => {
+export const startCheckout = async (inventory: DocStore<Stock>, product: Product, quantity: number, orderId: string) => {
   const cart = addItem(emptyCart(), priceOf(product, skuFor(product.slug)), quantity);
   const now = Date.now();
   const expiresAt = now + HOLD_MS;
-  await update(inventory, STOCK_ID, (state) => cart.lines.reduce(
-    (next, line) => reserve(next, { sku: line.id, qty: line.quantity, orderId, expiresAt }, { now }).state, needState(state)));
-  return { orderId, expiresAt, totals: cartTotals(cart) }; // create the payment session, then save the order
+  await change(inventory, (state) => cart.lines.reduce(
+    (next, line) => reserve(next, { sku: line.id, qty: line.quantity, orderId, expiresAt }, { now }).state, state));
+  return { orderId, expiresAt, totals: cartTotals(cart) }; // save the order first, then create the payment session (recipe 1)
 };
 
-/** Paid: the pieces leave the shelf. Throws `inventory_reservation_expired` if the hold ran out first. */
-export const onPaid = (inventory: DocStore<InventoryState>, orderId: string): Promise<unknown> =>
-  update(inventory, STOCK_ID, (state) => commit(needState(state), orderId).state);
+interface Line {
+  readonly sku: string;
+  readonly qty: number;
+}
+
+const take = (state: InventoryState, orderId: string, lines: readonly Line[]): InventoryState => {
+  const now = Date.now();
+  const held = expireReservations(state, now).state;
+  if (held.reservations.some((r) => r.orderId === orderId)) return commit(held, orderId, { now }).state;
+  // the buyer paid after the hold ran out: take the pieces if they are still there, else this throws `out_of_stock`
+  const again = lines.reduce((next, line) => reserve(next, { ...line, orderId, expiresAt: now + HOLD_MS }, { now }).state, held);
+  return commit(again, orderId, { now }).state;
+};
+
+/**
+ * Paid: the pieces leave the shelf. Safe to call again for the same order. `false` = paid too late and sold out:
+ * the buyer gets the money back (recipe 5) or waits for new stock, so tell a person.
+ */
+export const onPaid = async (inventory: DocStore<Stock>, orderId: string, lines: readonly Line[]): Promise<boolean> => {
+  try {
+    await update(inventory, STOCK_ID, (found) => {
+      const stock = needStock(found);
+      return stock.soldTo.includes(orderId) ? stock
+        : { inventory: take(stock.inventory, orderId, lines), soldTo: [...stock.soldTo, orderId] };
+    });
+    return true;
+  } catch (error) {
+    if (isKitError(error) && error.code === "out_of_stock") return false;
+    throw error;
+  }
+};
 
 /** Cancelled by the buyer or the shop: the pieces are free again. */
-export const onCancelled = (inventory: DocStore<InventoryState>, orderId: string): Promise<unknown> =>
-  update(inventory, STOCK_ID, (state) => release(needState(state), orderId).state);
+export const onCancelled = (inventory: DocStore<Stock>, orderId: string): Promise<unknown> =>
+  change(inventory, (state) => release(state, orderId).state);
 
 /** Cron trigger (every few minutes): drop the holds that ran out. */
 export default {
   scheduled: async (_event: unknown, env: { readonly DB: D1Like }): Promise<void> => {
-    const inventory = sqlStore<InventoryState>(env.DB, { table: "stock" }); // strict versions: no double selling
-    await update(inventory, STOCK_ID, (state) => expireReservations(needState(state)).state);
+    const inventory = sqlStore<Stock>(env.DB, { table: "stock" }); // strict versions: no double selling
+    await change(inventory, (state) => expireReservations(state).state);
   },
 };
 ```

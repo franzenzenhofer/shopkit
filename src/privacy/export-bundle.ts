@@ -5,7 +5,7 @@ export interface ExportOptions {
   readonly subject: PlainRecord;
   /** Unix seconds. */
   readonly generatedAt: number;
-  /** Field names that never leave the system (tokens, secrets, hashes), removed from every record. */
+  /** Field names that never leave the system (tokens, secrets, hashes), removed from every record at every depth. */
   readonly exclude?: readonly string[];
 }
 
@@ -16,13 +16,20 @@ export interface ExportBundle {
   readonly sections: Readonly<Record<string, { readonly count: number; readonly records: readonly PlainRecord[] }>>;
 }
 
-const strip = (record: PlainRecord, exclude: readonly string[]): PlainRecord =>
-  Object.fromEntries(Object.entries(record).filter(([field]) => !exclude.includes(field)));
+/** Removes the excluded names at every depth, in any upper or lower case. */
+const stripValue = (value: unknown, exclude: ReadonlySet<string>): unknown => {
+  if (Array.isArray(value)) return value.map((item) => stripValue(item, exclude));
+  if (typeof value !== "object" || value === null || value instanceof Date) return value;
+  return Object.fromEntries(Object.entries(value).filter(([field]) => !exclude.has(field.toLowerCase()))
+    .map(([field, child]) => [field, stripValue(child, exclude)]));
+};
+
+const strip = (record: PlainRecord, exclude: ReadonlySet<string>): PlainRecord => stripValue(record, exclude) as PlainRecord;
 
 /** A GDPR-style export of one person's data: the subject plus named sections of records, with counts. */
 export const exportBundle = (sections: Readonly<Record<string, readonly PlainRecord[]>>,
   options: ExportOptions): ExportBundle => {
-  const exclude = options.exclude ?? [];
+  const exclude = new Set((options.exclude ?? []).map((field) => field.toLowerCase()));
   return {
     format: "data-export-v1",
     generated_at: new Date(options.generatedAt * 1000).toISOString(),

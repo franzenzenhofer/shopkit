@@ -1,3 +1,4 @@
+import { fail } from "../../src/errors/index.ts";
 import { confirmPayment, createFranzPay, verifyWebhook } from "../../src/franzpay/index.ts";
 import { allowedEvents, transition } from "../../src/orders/index.ts";
 import type { OrderState } from "../../src/orders/index.ts";
@@ -11,8 +12,12 @@ const franzpay = createFranzPay({ secretKey: env.FRANZPAY_SECRET_KEY });
 
 /** Success page AND webhook end here. `order` is the one YOU loaded; save the result. Safe to run twice. */
 export const confirmAndPay = async (sessionId: string, order: ShopOrder): Promise<ShopOrder> => {
-  if (!allowedEvents(order).includes("pay")) return order; // already paid: a second delivery changes nothing
+  if (order.paymentId != null) return order; // already paid: a second delivery changes nothing
   const session = await confirmPayment(franzpay, sessionId, { amount: order.total, reference: order.id }); // throws if not paid / wrong
+  if (!allowedEvents(order).includes("pay")) { // for example cancelled while the buyer was on the payment page
+    fail({ code: "paid_but_closed", status: 409, internal: true, message: `Order ${order.id} is ${order.status}, but ${session.payment} was paid.`,
+      fix: "The money is there without an open order: tell a person, then refund it (recipe 5) or reopen the order." });
+  }
   return { ...transition(order, { type: "pay" }), paymentId: session.payment }; // recipe 5 needs paymentId for refunds
 };
 

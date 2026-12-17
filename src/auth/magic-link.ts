@@ -2,6 +2,7 @@ import { randomToken } from "../crypto/index.ts";
 import { signValue, verifyValue } from "./signed.ts";
 
 const ID_BYTES = 16;
+const PURPOSE = "magic-link";
 
 export interface MagicLinkInput {
   readonly secret: string;
@@ -23,11 +24,11 @@ export type MagicLinkResult =
  * whose id is already stored.
  */
 export const createMagicLinkToken = (input: MagicLinkInput): Promise<string> =>
-  signValue(input.secret, JSON.stringify({ s: input.subject, i: input.id ?? randomToken(ID_BYTES) }), input.expires);
+  signValue(input.secret, JSON.stringify({ s: input.subject, i: input.id ?? randomToken(ID_BYTES) }), input.expires, PURPOSE);
 
 /** Verifies signature and expiry and returns subject and token id. Does NOT know whether the id was used before. */
 export const verifyMagicLinkToken = async (secret: string, token: string, now: number): Promise<MagicLinkResult> => {
-  const result = await verifyValue(secret, token, now);
+  const result = await verifyValue(secret, token, now, PURPOSE);
   if (!result.ok) return result;
   try {
     const body = JSON.parse(result.payload) as { s?: unknown; i?: unknown };

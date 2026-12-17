@@ -37,6 +37,9 @@ const creditable = (invoice: Invoice): readonly CreditableLine[] =>
 
 const requestedShares = (invoice: Invoice, input: CreditNoteByLines): readonly CreditShare[] => {
   const limits = creditable(invoice);
+  if (new Set(input.lines.map((entry) => entry.id)).size !== input.lines.length) {
+    fail({ code: "invoice_credit_line", message: "A line is credited twice in one credit note.", fix: "Name every line id once, with its whole credit." });
+  }
   const wanted = input.lines.map((entry): CreditableLine => {
     const limit = limits.find((line) => line.id === entry.id);
     assertCents(entry.gross, `credit gross of line ${entry.id}`);

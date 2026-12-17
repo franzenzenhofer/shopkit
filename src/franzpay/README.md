@@ -8,7 +8,8 @@ confirmation. Import: `@franzai/shopkit/franzpay`. Amounts are integer cents. Al
 ```ts
 const fp = createFranzPay({ secretKey: process.env.FRANZPAY_SECRET_KEY! });
 ```
-Defaults: `apiBase` `https://franzpay.franzai.com/v1`, `fetch` globalThis.fetch. A `pk_` key throws `franzpay_bad_key`.
+Defaults: `apiBase` `https://franzpay.franzai.com/v1`, `fetch` globalThis.fetch. A `pk_` key throws `franzpay_bad_key`,
+an `apiBase` that is not https (except localhost) `franzpay_bad_api_base`.
 
 - `fp.createCheckoutSession({ lineItems, successUrl, cancelUrl, clientReferenceId, metadata?, idempotencyKey? })`
   -> session with `id`, `url` (send the customer there), `amount_total`. Line item: `{ name, unit_amount, quantity }`.
@@ -16,6 +17,7 @@ Defaults: `apiBase` `https://franzpay.franzai.com/v1`, `fetch` globalThis.fetch.
 - `fp.getCheckoutSession(id)` -> session (`payment_status`, `payment`, `client_reference_id`).
 - `isPaid(session)` -> true only when `payment_status === "paid"`.
 - `fp.createRefund({ payment, amount?, reason?, idempotencyKey? })` -> refund. `payment` is `session.payment` (`pi_...`).
+  Without the `amount` key everything left is refunded; a key with a broken value throws `franzpay_bad_amount`.
 - `fp.listEvents({ after?, limit?, type? })` -> `{ data, has_more }`. With `after` oldest first (poll loop: store the
   last id as cursor after fulfilling); without, newest first.
 - `fp.listPayments({ startingAfter?, limit? })` -> `{ data, has_more }`, newest first.
@@ -52,5 +54,6 @@ Returns the parsed event or throws `webhook_signature_missing | _malformed | _in
 const session = await confirmPayment(fp, event.data.object.id, { amount: order.totalCents, reference: order.id });
 ```
 Re-fetches the session with your secret key and checks paid + amount + reference. Throws `payment_not_paid`,
-`payment_amount_mismatch`, `payment_reference_mismatch`. Call it from webhook, poller and thank-you page alike; make
+`payment_amount_mismatch`, `payment_reference_mismatch`, `payment_session_mismatch`, and `payment_expected_invalid` when your
+amount or reference is missing. Call it from webhook, poller and thank-you page alike; make
 your own fulfilment idempotent (it is safe to call repeatedly).

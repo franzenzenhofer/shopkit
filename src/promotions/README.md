@@ -30,7 +30,9 @@ if (result.ok) result.discount; else result.message; // "This promo code has exp
 
 `Promotion` fields: `code`, `kind` ("percent" | "fixed"), `value` (percent 0..100 or cents), and optional `active`
 (default true), `minOrder` (cents), `validFrom` / `validTo` (same unit as `now`, inclusive, `null` = open),
-`maxUses`, `perCustomerLimit` (`null` = unlimited), `lineIds` (empty = all lines).
+`maxUses`, `perCustomerLimit` (`null` = unlimited; each needs its count in `usage`), `lineIds` (empty = all lines).
 
 A refusal (expired, used up) is a normal answer and is returned, not thrown. A broken promotion definition
-(percent 150, fractional cents) throws `promo_bad_definition`.
+(percent 150, fractional cents, a date that is not a number) throws `promo_bad_definition`. A promotion with a use limit but
+no count in `usage` throws `promo_usage_missing`. Count the use in the same step that creates the order (a store with
+versions), otherwise two orders at the same moment both get the last use.

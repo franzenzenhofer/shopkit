@@ -9,21 +9,25 @@ import { anonymiseEmail, exportBundle, retentionCheck } from "@franzai/shopkit/p
 ```
 
 ## Anonymise
-- `anonymiseEmail(email)` - `deleted-<12 hex>@deleted.invalid`, same address (trimmed, lowercase) gives the same result.
-- `anonymiseName(name)` - `deleted customer <12 hex>`.
-- `hashPrefix(text)` - the 12 hex characters used above.
+Pass a `secret` (a long random value from your server settings) to the three functions below. Without it anyone who has
+the list can guess an address and check whether that person was a customer.
+- `anonymiseEmail(email, secret?)` - `deleted-<12 hex>@deleted.invalid`, same address (trimmed, lowercase) gives the same result.
+- `anonymiseName(name, secret?)` - `deleted customer <12 hex>`.
+- `hashPrefix(text, secret?)` - the 12 hex characters used above.
 - `planAnonymisation({ personal: { name: "label", email: "email", phone: "blank", note: "null" }, keep: ["gross"] }, prefix)`
   - replacement per personal field; fails (`privacy.field_clash`) if a field is also in `keep`.
-- `anonymiseRecord(record, plan)` - copy with personal fields replaced, all other fields untouched.
+- `anonymiseRecord(record, plan, keep?)` - copy with personal fields replaced, all other fields untouched. Nested fields are
+  planned with a path (`"address.name"`, also through lists). A field with a personal name that the plan does not cover
+  throws `privacy.field_missed`; name it in `keep` when it is not about the person (`["lines.name"]`).
 
 ```ts
-const plan = planAnonymisation({ personal: { email: "email" }, keep: ["gross"] }, await hashPrefix("a@b.at"));
+const plan = planAnonymisation({ personal: { email: "email" }, keep: ["gross"] }, await hashPrefix("a@b.at", env.PRIVACY_SECRET));
 anonymiseRecord({ email: "a@b.at", gross: 2500 }, plan); // { email: "deleted-...@deleted.invalid", gross: 2500 }
 ```
 
 ## Data export
 - `exportBundle(sections, { subject, generatedAt, exclude? })` - `{ format: "data-export-v1", generated_at, subject,
-  sections: { name: { count, records } } }`; `exclude` names fields (tokens, password hashes) removed everywhere.
+  sections: { name: { count, records } } }`; `exclude` names fields (tokens, password hashes) removed at every depth.
 - `exportBundleJson(bundle)` - pretty JSON text for download.
 
 ## Retention

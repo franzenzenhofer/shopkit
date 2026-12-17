@@ -43,7 +43,7 @@ const pickPlural = (group: { readonly [key: string]: string }, key: string, loca
 
 const interpolate = (text: string, variables: Variables, key: string): string =>
   text.replace(/\{(\w+)\}/g, (_match, name: string) => {
-    const value = variables[name];
+    const value = Object.hasOwn(variables, name) ? variables[name] : undefined;
     if (value !== undefined) return String(value);
     return fail({ code: "i18n_missing_variable", message: `"${key}" needs {${name}} but it was not passed.`,
       fix: `Pass { ${name}: ... } as the second argument.`, details: { key, variable: name } });

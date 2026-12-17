@@ -17,7 +17,7 @@ interface Outcome {
 
 const shopkit = async (args: readonly string[], env: NodeJS.ProcessEnv = {}): Promise<Outcome> => {
   try {
-    const done = await run(process.execPath, [CLI, ...args], { cwd: dir, env: { PATH: process.env["PATH"] ?? "", ...env } });
+    const done = await run(process.execPath, [CLI, ...args], { cwd: dir, env: { PATH: process.env["PATH"] ?? "", NODE_OPTIONS: process.env["NODE_OPTIONS"] ?? "", ...env } });
     return { code: 0, stdout: done.stdout, stderr: done.stderr };
   } catch (cause) {
     const failed = cause as { code?: number; stdout?: string; stderr?: string };

@@ -1,8 +1,8 @@
 /** Time-zone aware calendar helpers on plain ISO dates ("2026-12-24"), built on Intl only. */
 import { fail } from "../errors/index.ts";
+import { DAY_MS } from "../time/index.ts";
 
 export const DEFAULT_TIME_ZONE = "Europe/Vienna";
-const MS_PER_DAY = 86_400_000;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 export interface WallClock {
@@ -32,7 +32,7 @@ export const utcMsFromIso = (iso: string): number => {
 };
 
 /** Adds whole calendar days to an ISO date. */
-export const addDaysIso = (iso: string, days: number): string => isoFromUtcMs(utcMsFromIso(iso) + days * MS_PER_DAY);
+export const addDaysIso = (iso: string, days: number): string => isoFromUtcMs(utcMsFromIso(iso) + days * DAY_MS);
 
 /** 0 = Sunday ... 6 = Saturday for an ISO date. */
 export const weekdayOf = (iso: string): number => new Date(utcMsFromIso(iso)).getUTCDay();

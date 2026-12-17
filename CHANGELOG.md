@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0
+Security review. Each item has a test in `test/security-*.test.ts`. Items marked (!) can need a change in your code.
+- `cart`: new `repriceCart` for carts that were in the browser; `cartTotals` refuses negative and fractional quantities.
+- `ai`: (!) `guardMoneyAction` adds up all amounts of one guard, and a call without an amount needs approval. Input checks no
+  longer let names such as `constructor` through.
+- `auth`: (!) values can be signed for one `purpose`; magic links are, so links sent before the update stop working.
+  (!) Times must be unix seconds, milliseconds are refused. `clearCookie` takes the domain.
+- New module `time`: one clock check for the whole kit. A missing or broken time throws everywhere.
+- `promotions`: (!) a use limit needs its count in `usage`. `inventory`: all pieces of one order are held until the same moment.
+- `approvals`: (!) an action without any number needs approval. `jobs`: a job that crashes every time ends as `dead`.
+- `franzpay`, `orders`: (!) only a missing `amount` key refunds everything; `amount: undefined` is refused. `confirmPayment`
+  refuses empty expectations, broken ids are refused, https only.
+- `http`: (!) `errorResponse` hides internal errors, `report` logs them. `cors` keeps `Vary`.
+- `privacy`: nested fields, optional `secret` for the codes. (!) A personal field the plan forgot throws, and so does data that is not plain.
+- `mail`: (!) `httpMailboxTransport` delivers only to its `domains`. Both transports check headers.
+- `search`: texts above 200 characters are refused. `invoices`: a line is credited once, one IBAN check with `checkout`.
+- `reconcile`: payments listed twice, split payments and refunds above the payment.
+- CLI: `.env` values must be one line, the file is readable by you only.
+- Recipes 2, 3, 5, 7, 8, 9 and 10: late and cancelled payments, vouchers at two tills, own orders only, strict stores. Copied one of them? Copy it again.
+
 ## 0.2.1
 - Recipe 5 (refund): two partial refunds of the same amount are two refunds. Before, the second one reused the first
   idempotency key: the shop booked it, FranzPay did not refund it. Copied the recipe? Add `order.refunded` to the key.

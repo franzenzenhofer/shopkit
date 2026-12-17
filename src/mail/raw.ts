@@ -4,11 +4,11 @@ import { base64Body, encodeHeaderText, foldHeader, formatMailbox, isAscii } from
 
 const CRLF = "\r\n";
 const HEADER_NAME = /^[A-Za-z][A-Za-z0-9-]*$/;
-/** Headers this builder writes itself: extra headers may not override them. */
+/** Headers the builder writes itself or that add receivers and senders: not allowed as extra headers. */
 const OWN_HEADERS = new Set(["from", "to", "subject", "date", "message-id", "mime-version", "content-type",
-  "content-transfer-encoding"]);
+  "content-transfer-encoding", "cc", "bcc", "sender", "return-path"]);
 
-export interface RawMessageInput {
+export interface MailMessage {
   readonly from: { readonly address: string; readonly name?: string };
   readonly to: string;
   readonly subject: string;
@@ -16,6 +16,9 @@ export interface RawMessageInput {
   readonly html: string;
   /** Extra headers, for example List-Unsubscribe. Values must be ASCII without line breaks. */
   readonly headers?: Readonly<Record<string, string>>;
+}
+
+export interface RawMessageInput extends MailMessage {
   /** Full Message-ID including the angle brackets, e.g. `<abc@example.org>`. */
   readonly messageId: string;
   readonly date: Date;
@@ -45,6 +48,18 @@ const part = (boundary: string, type: string, body: string): string[] => [
 /** RFC 5322 date, always in UTC: "Wed, 16 Dec 2026 19:44:06 +0000". */
 export const formatRfc5322Date = (date: Date): string => date.toUTCString().replace("GMT", "+0000");
 
+/** Refuses line breaks in address and subject fields, bad addresses and extra headers that are not allowed. */
+export const assertMailMessage = (message: MailMessage): void => {
+  for (const [label, value] of [["From", message.from.address], ["To", message.to], ["Subject", message.subject],
+    ["From name", message.from.name ?? ""]] as const) {
+    assertNoBreak(label, value);
+  }
+  for (const [label, value] of [["From", message.from.address], ["To", message.to]] as const) {
+    if (!isValidEmail(value)) reject(`${label} '${value}' is not a plain email address.`, "Pass one address like a@b.org.");
+  }
+  extraHeaderLines(message.headers ?? {});
+};
+
 /**
  * Builds a complete RFC 822 / MIME message: multipart/alternative with a text/plain and a text/html part, both
  * UTF-8 and base64 encoded, CRLF line endings, non-ASCII subject and display name as RFC 2047 encoded words.
@@ -52,13 +67,9 @@ export const formatRfc5322Date = (date: Date): string => date.toUTCString().repl
  * line breaks in any header value, invalid addresses or foreign header names throw `mail_header_invalid`.
  */
 export const buildRawMessage = (input: RawMessageInput): string => {
-  for (const [label, value] of [["From", input.from.address], ["To", input.to], ["Subject", input.subject],
-    ["Message-ID", input.messageId], ["Boundary", input.boundary], ["From name", input.from.name ?? ""]] as const) {
-    assertNoBreak(label, value);
-  }
-  for (const [label, value] of [["From", input.from.address], ["To", input.to]] as const) {
-    if (!isValidEmail(value)) reject(`${label} '${value}' is not a plain email address.`, "Pass one address like a@b.org.");
-  }
+  assertMailMessage(input);
+  assertNoBreak("Message-ID", input.messageId);
+  assertNoBreak("Boundary", input.boundary);
   return [
     `From: ${formatMailbox(input.from.address, input.from.name)}`,
     `To: ${input.to}`,

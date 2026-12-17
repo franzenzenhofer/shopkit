@@ -1,6 +1,6 @@
-import { addItem, cartTotals, emptyCart } from "../../src/cart/index.ts";
-import type { Cart, CartTotals } from "../../src/cart/index.ts";
-import { priceOf, skuFor } from "../../src/catalog/index.ts";
+import { addItem, cartTotals, repriceCart, emptyCart } from "../../src/cart/index.ts";
+import type { Cart, CartItemInput, CartTotals } from "../../src/cart/index.ts";
+import { isAvailable, priceOf, skuFor } from "../../src/catalog/index.ts";
 import type { Product } from "../../src/catalog/index.ts";
 import { newId } from "../../src/codes/index.ts";
 import { fail } from "../../src/errors/index.ts";
@@ -19,8 +19,14 @@ interface StoredOrder extends OrderState {
   readonly lines: CartTotals["lines"];
 }
 
-const products: Readonly<Record<string, Product>> = {
-  tea: { slug: "tea", name: "Green tea", price: 890, rateBp: 1000, active: true },
+const products: ReadonlyMap<string, Product> = new Map([
+  ["tea", { slug: "tea", name: "Green tea", price: 890, rateBp: 1000, active: true }],
+]);
+
+/** Today's price of a product that is on sale, undefined for everything else. */
+const itemOf = (sku: string): CartItemInput | undefined => {
+  const product = [...products.values()].find((candidate) => skuFor(candidate.slug) === sku);
+  return product !== undefined && isAvailable(product, { variantId: sku }) ? priceOf(product, sku) : undefined;
 };
 
 const ADD_SCHEMA = {
@@ -35,17 +41,20 @@ const cartAt = async (carts: DocStore<Cart>, id: string): Promise<Cart> =>
 
 const addToCart = async (request: Request, carts: DocStore<Cart>, id: string): Promise<Response> => {
   const body = await readJson<{ slug: string; quantity: number }>(request, ADD_SCHEMA);
-  const product = products[body.slug] ?? fail({ code: "unknown_product", status: 404, message: `No product ${body.slug}.`, fix: "Use a slug from your catalog." });
-  const priced = priceOf(product, skuFor(product.slug)); // the price comes from YOUR catalog, never from the request
+  const product = products.get(body.slug);
+  // the price comes from YOUR catalog, never from the request
+  const priced = (product === undefined ? undefined : itemOf(skuFor(product.slug)))
+    ?? fail({ code: "unknown_product", status: 404, message: "This product is not on sale.", fix: "Use a slug from your catalog." });
+  await cartAt(carts, id); // only carts the server created
   const saved = await update(carts, id, (current) => addItem(current ?? emptyCart(), priced, body.quantity, { maxQuantity: 20 }));
   return json(cartTotals(saved.doc));
 };
 
 const checkout = async (carts: DocStore<Cart>, orders: DocStore<StoredOrder>, id: string): Promise<Response> => {
-  const totals = cartTotals(await cartAt(carts, id));
+  const totals = cartTotals(repriceCart(await cartAt(carts, id), itemOf, { maxQuantity: 20 })); // today's prices, still on sale?
   if (totals.count === 0) fail({ code: "cart_empty", status: 400, message: "The cart is empty.", fix: "Add an item first." });
-  const order: StoredOrder = { id: newId("ord"), status: "awaiting_payment", total: totals.gross, refunded: 0, lines: totals.lines };
-  await orders.put(order.id, order, { expectedVersion: 0 }); // create only
+  const order: StoredOrder = { id: id.replace(/^cart/, "ord"), status: "awaiting_payment", total: totals.gross, refunded: 0, lines: totals.lines };
+  await orders.put(order.id, order, { expectedVersion: 0 }); // create only: one cart is one order, a second click is a conflict
   return json(order, { status: 201 });
 };
 

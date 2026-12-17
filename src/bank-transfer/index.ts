@@ -1,7 +1,8 @@
 import { validateBic, validateIban } from "../checkout/index.ts";
 import { fail } from "../errors/index.ts";
+import { isCents } from "../money/index.ts";
+import { assertMillis, DAY_MS } from "../time/index.ts";
 
-const DAY_MS = 86_400_000;
 const REFERENCE_PREFIX = "ORDER";
 
 export interface BankInstructionsInput {
@@ -42,23 +43,17 @@ export const transferReference = (orderNumber: string | number): string => {
   return cleaned.startsWith(REFERENCE_PREFIX) ? cleaned : `${REFERENCE_PREFIX}-${cleaned}`;
 };
 
-const assertCents = (value: number, name: string): void => {
-  if (!Number.isSafeInteger(value) || value < 0) {
+const requireCents = (value: number, name: string): void => {
+  if (!isCents(value)) {
     fail({ code: "transfer_bad_amount", message: `${name} must be a non-negative integer (cents), got ${value}.`, fix: "Pass integer cents." });
   }
 };
 
-const assertClock = (value: number): number => {
-  if (!Number.isFinite(value)) {
-    fail({ code: "transfer_bad_time", message: `${String(value)} is not a finite timestamp.`,
-      fix: "Pass milliseconds since the epoch, for example Date.now()." });
-  }
-  return value;
-};
+const assertClock = (value: number): number => assertMillis(value, "The time", "transfer_bad_time");
 
 /** Payment instructions for one order, with the due moment `dueDays` after `now`. */
 export const bankInstructions = (input: BankInstructionsInput): BankInstructions => {
-  assertCents(input.amount, "amount");
+  requireCents(input.amount, "amount");
   if (!Number.isFinite(input.dueDays) || input.dueDays < 0) {
     fail({ code: "transfer_bad_due_days", message: `dueDays must be 0 or more, got ${input.dueDays}.`, fix: "Pass a number of days such as 14." });
   }
@@ -74,8 +69,8 @@ export const bankInstructions = (input: BankInstructionsInput): BankInstructions
 
 /** Exact amount comparison (integer cents, no tolerance): partial and over payments are both a mismatch. */
 export const matchTransfer = (expected: number, received: number): TransferMatch => {
-  assertCents(expected, "expected");
-  assertCents(received, "received");
+  requireCents(expected, "expected");
+  requireCents(received, "received");
   return { matches: expected === received, difference: received - expected };
 };
 

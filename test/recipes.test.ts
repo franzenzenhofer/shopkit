@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { createFranzPay, createTestMerchant, newTestBuyer, payWithTestCard } from "../src/franzpay/index.ts";
 import type { FranzPay, TestBuyer } from "../src/franzpay/index.ts";
+import { memoryStore } from "../src/store/index.ts";
 
 type Recipes = typeof import("../docs/recipes-src/01-cart-to-franzpay.ts")
   & typeof import("../docs/recipes-src/02-confirm-before-paid.ts")
@@ -47,9 +48,13 @@ describe("the documented recipes work together (live FranzPay)", () => {
   it("two partial refunds of the same amount are two refunds on both sides", async () => {
     const { order } = await paidOrder();
     const payable = { ...order, paymentId: order.paymentId as string };
-    const first = await recipes.refundOrder(payable, 500);
-    const second = await recipes.refundOrder(first, 500);
-    const done = await recipes.refundOrder(second, GROSS);
+    const orders = memoryStore<typeof payable>();
+    await orders.put(order.id, payable);
+    const saveAt = (expectedVersion: number) => (next: typeof payable) => orders.put(order.id, next, { expectedVersion });
+    const first = await recipes.refundOrder(payable, 500, saveAt(1));
+    await expect(recipes.refundOrder(payable, 300, saveAt(1))).rejects.toMatchObject({ code: "store_conflict" });
+    const second = await recipes.refundOrder(first, 500, saveAt(2));
+    const done = await recipes.refundOrder(second, GROSS, saveAt(3));
     const { data } = await franzpay.listPayments();
     const payment = data.find((p) => p.id === payable.paymentId);
     expect([first.refunded, second.refunded, done.refunded]).toEqual([500, 1000, GROSS]);

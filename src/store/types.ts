@@ -87,9 +87,14 @@ export const decodeRecord = <T>(id: string, text: string): Versioned<T> => {
     fix: "Only write this key space through the store, or delete the foreign key." });
 };
 
+/** Throws `store_conflict` when the record is not at the expected version (0 = must not exist). */
+export const checkVersion = (id: string, current: number | undefined, expected: number | undefined): void => {
+  assertExpectedVersion(expected);
+  if (expected !== undefined && expected !== (current ?? 0)) conflict(id, expected, current);
+};
+
 /** Next version for a key/value adapter, checking `expectedVersion` against the current one. */
 export const nextVersion = (id: string, current: number | undefined, expected: number | undefined): number => {
-  assertExpectedVersion(expected);
-  if (expected !== undefined && expected !== (current ?? 0)) return conflict(id, expected, current);
+  checkVersion(id, current, expected);
   return (current ?? 0) + 1;
 };

@@ -31,6 +31,9 @@ export const serializeCookie = (name: string, value: string, options: CookieOpti
     fail({ code: "cookie_invalid", message: "Max-Age must be a finite number and SameSite=None needs Secure.",
       fix: "Pass maxAgeSec in seconds and leave secure on (the default) for SameSite=None." });
   }
+  if (options.sameSite !== undefined && !["Lax", "Strict", "None"].includes(options.sameSite)) {
+    fail({ code: "cookie_invalid", message: "SameSite is not valid.", fix: 'Use "Lax", "Strict" or "None".' });
+  }
   const path = options.path ?? "/";
   if (!ATTRIBUTE.test(path) || (options.domain !== undefined && !ATTRIBUTE.test(options.domain))) {
     fail({ code: "cookie_invalid", message: "Cookie path or domain is not valid.", fix: "Use a plain path like '/'." });
@@ -40,9 +43,12 @@ export const serializeCookie = (name: string, value: string, options: CookieOpti
     ...(options.httpOnly === false ? [] : ["HttpOnly"]), ...(options.secure === false ? [] : ["Secure"])].join("; ");
 };
 
-/** A `Set-Cookie` header value that removes the cookie. */
-export const clearCookie = (name: string, path = "/"): string =>
-  serializeCookie(name, "", { maxAgeSec: 0, path });
+/**
+ * A `Set-Cookie` header value that removes the cookie. Path and domain must be the ones the cookie was set with,
+ * otherwise the browser keeps it.
+ */
+export const clearCookie = (name: string, path = "/", domain?: string): string =>
+  serializeCookie(name, "", { maxAgeSec: 0, path, ...(domain === undefined ? {} : { domain }) });
 
 /** All cookies of a `Cookie` request header as a name/value record (first occurrence wins). */
 export const parseCookies = (header: string | null | undefined): Readonly<Record<string, string>> => {

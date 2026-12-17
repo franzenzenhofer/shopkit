@@ -1,4 +1,4 @@
-import { assertCents } from "../money/index.ts";
+import { decimalString } from "../money/index.ts";
 
 export type CsvCell = string | number | boolean | null | undefined;
 
@@ -34,9 +34,4 @@ export const toCsv = (rows: readonly (readonly CsvCell[])[], options: CsvOptions
 };
 
 /** Integer cents as a decimal text: 2500 -> "25.00" (or "25,00" with decimalSeparator ","). */
-export const formatCents = (cents: number, decimalSeparator: "." | "," = "."): string => {
-  assertCents(cents, "cents", { min: -Number.MAX_SAFE_INTEGER });
-  const sign = cents < 0 ? "-" : "";
-  const abs = Math.abs(cents);
-  return `${sign}${Math.floor(abs / 100)}${decimalSeparator}${(abs % 100).toString().padStart(2, "0")}`;
-};
+export const formatCents = decimalString;

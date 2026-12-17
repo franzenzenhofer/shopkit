@@ -17,7 +17,8 @@ const paid = commit(state, "o1"); // paid.state.stock["TEE-M"] is 3, paid.events
 - `createInventory({ sku: pieces })`, `emptyInventory()`.
 - `available(state, sku, now?)` - shelf stock minus active reservations. Throws `inventory_unknown_sku`.
 - `reserve(state, { sku, qty, orderId, expiresAt }, { now? })` - throws `out_of_stock` with `details.available` when
-  short. Ended holds are swept first (their `expired` events come back too). One reservation per SKU and order.
+  short. Ended holds are swept first (their `expired` events come back too). One reservation per SKU and order;
+  all reservations of one order end together, at the `expiresAt` of its first one.
 - `commit(state, orderId, { now? })` - the order is paid: its pieces leave the shelf. Throws when the hold ran out.
 - `release(state, orderId, { now? })` - the order is cancelled: its pieces are free again.
 - `expireReservations(state, now?)` - drops ended holds, one `expired` event each. Run it from a cron if you like;
@@ -30,5 +31,5 @@ const paid = commit(state, "o1"); // paid.state.stock["TEE-M"] is 3, paid.events
 ## Error codes
 
 `out_of_stock` (409, `details: { sku, requested, available }`), `inventory_unknown_sku` (404),
-`inventory_invalid_quantity`, `inventory_invalid_expiry`, `inventory_duplicate_reservation` (409),
+`inventory_invalid_quantity`, `inventory_invalid_expiry`, `inventory_invalid_time`, `inventory_duplicate_reservation` (409),
 `inventory_no_reservation` (404), `inventory_reservation_expired` (409), `inventory_reason_required`.

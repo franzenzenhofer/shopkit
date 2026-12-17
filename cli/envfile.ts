@@ -1,6 +1,7 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, basename, resolve } from "node:path";
+import { fail } from "../src/errors/index.ts";
 
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
 
@@ -26,12 +27,20 @@ export const existingKeys = (path: string, entries: Readonly<Record<string, stri
   return Object.keys(entries).filter((key) => (current[key] ?? "") !== "");
 };
 
-/** Appends KEY=value lines, creating the file (mode 600) when needed. Never rewrites existing lines. */
+const PRINTABLE = /^[\x21-\x7e]+( [\x21-\x7e]+)*$/;
+const OWNER_ONLY = 0o600;
+
+/** Appends KEY=value lines, readable by you only. Never rewrites existing lines. A value with a line break is refused. */
 export const appendEnv = (path: string, entries: Readonly<Record<string, string>>): void => {
+  const broken = Object.entries(entries).find(([, value]) => !PRINTABLE.test(value));
+  if (broken !== undefined) {
+    fail({ code: "cli_bad_env_value", message: `The value for ${broken[0]} is not one line of plain text.`, fix: "Check --api-base: it must be the real FranzPay." });
+  }
   const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
   const lead = existing === "" || existing.endsWith("\n") ? "" : "\n";
   const body = Object.entries(entries).map(([key, value]) => `${key}=${value}\n`).join("");
-  appendFileSync(path, `${lead}${body}`, { mode: 0o600 });
+  appendFileSync(path, `${lead}${body}`, { mode: OWNER_ONLY });
+  chmodSync(path, OWNER_ONLY);
 };
 
 /** True when git ignores the file; false when it does not, null when git is unavailable or the folder is no repo. */

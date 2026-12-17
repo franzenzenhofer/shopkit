@@ -19,21 +19,34 @@ export interface ApprovalAction {
   readonly recipients?: number;
 }
 
-const limitsFor = (policy: ApprovalPolicy, kind: string): KindLimits =>
-  policy.perKind?.[kind] ?? { ...(policy.maxAmount === undefined ? {} : { maxAmount: policy.maxAmount }),
-    ...(policy.maxRecipients === undefined ? {} : { maxRecipients: policy.maxRecipients }) };
+interface Judged {
+  readonly limits: KindLimits;
+  /** Limits made for this kind: every limited number must be given. */
+  readonly strict: boolean;
+}
 
-/** Why the action needs approval, or undefined when it may run alone. */
+const limitsFor = (policy: ApprovalPolicy, kind: string): Judged => {
+  const own = policy.perKind !== undefined && Object.hasOwn(policy.perKind, kind) ? policy.perKind[kind] : undefined;
+  return own === undefined ? { limits: policy, strict: false } : { limits: own, strict: true };
+};
+
+const isCount = (value: number | undefined): value is number => value !== undefined && Number.isSafeInteger(value) && value >= 0;
+
+/** Why the action needs approval, or undefined when it may run alone. A broken number, or none at all, needs approval. */
 export const approvalReason = (policy: ApprovalPolicy, action: ApprovalAction): string | undefined => {
   if (policy.alwaysKinds.includes(action.kind)) return `kind '${action.kind}' always needs approval`;
-  const limits = limitsFor(policy, action.kind);
-  if (limits.maxAmount !== undefined && (action.amount ?? 0) > limits.maxAmount) {
-    return `amount ${action.amount} is above the limit ${limits.maxAmount}`;
+  const { limits, strict } = limitsFor(policy, action.kind);
+  const checks = [
+    { name: "amount", given: "amount" in action, value: action.amount, max: limits.maxAmount, over: `amount ${action.amount} is above the limit ${limits.maxAmount}` },
+    { name: "recipients", given: "recipients" in action, value: action.recipients, max: limits.maxRecipients,
+      over: `${action.recipients} recipients are above the limit ${limits.maxRecipients}` },
+  ].filter((check) => check.max !== undefined);
+  for (const { name, given, value, max, over } of checks) {
+    if ((given || strict) && !isCount(value)) return `${name} is ${String(value)}, not a whole number of 0 or more`;
+    if (isCount(value) && !(value <= (max as number))) return over;
   }
-  if (limits.maxRecipients !== undefined && (action.recipients ?? 0) > limits.maxRecipients) {
-    return `${action.recipients} recipients are above the limit ${limits.maxRecipients}`;
-  }
-  return undefined;
+  return checks.length > 0 && checks.every((check) => !check.given)
+    ? "the action gives no amount or recipient count to check" : undefined;
 };
 
 /** True when the action must be approved by a human before it runs. */

@@ -117,7 +117,8 @@ import { splitGross, vatSummary, creditNoteSplit } from "@franzai/shopkit/tax";
 ## cart
 
 An immutable shopping cart as plain data. Every function takes a cart and returns a new one. No storage and no
-routes: keep the cart in a cookie, a database row or memory, and pass it back in. Prices are gross cents (`money`),
+routes: keep the cart on your server (`store`) or in the browser, and pass it back in. **A cart that was in the browser
+(cookie, local storage, request body) can carry any price the visitor likes: always run it through `repriceCart`.** Prices are gross cents (`money`),
 VAT comes from `tax`.
 
 ```ts
@@ -136,8 +137,11 @@ cartTotals(cart).gross; // 7497
   cart gets its quantity increased (same price required).
 - `setQuantity(cart, id, quantity, options?)` - 0 removes the line.
 - `removeItem(cart, id)`.
-- `validateCart(cart, options?)` - for a cart read back from outside; returns it or throws.
-- `cartTotals(cart, { taxRateOf? })` -> `{ lines, count, gross, net, vat, byRate }`. Each line is `unitPrice * quantity`
+- `repriceCart(cart, itemOf, options?)` - for a cart that was in the browser: keeps ids and quantities, takes name, price
+  and VAT rate from YOUR catalog, then validates. Unknown item = `cart_item_unknown`.
+  `const safe = repriceCart(JSON.parse(cookie), (id) => catalog.get(id), { maxQuantity: 20 });`
+- `validateCart(cart, options?)` - checks the shape of a cart (ids, quantities, limits), NOT whether its prices are yours.
+- `cartTotals(cart, { taxRateOf? })` (throws for a negative or fractional price or quantity) -> `{ lines, count, gross, net, vat, byRate }`. Each line is `unitPrice * quantity`
   with the VAT split at its rate: `taxRateOf(line)` first, then `line.rateBp`, else 0. `byRate` is the VAT table.
 - Options (`CartOptions`): `maxQuantity` (per line), `maxLines`. Both default to no limit; put YOUR rule here.
 - Types: `Cart`, `CartLine`, `CartItemInput`, `CartOptions`, `TotalsOptions`, `TotalLine`, `CartTotals`.
@@ -145,7 +149,7 @@ cartTotals(cart).gross; // 7497
 ### Error codes
 
 `cart_invalid_item`, `cart_invalid_quantity`, `cart_quantity_limit`, `cart_too_many_lines`, `cart_line_missing`,
-`cart_price_changed`, `cart_duplicate_line` (plus `money_not_cents` for a bad price).
+`cart_price_changed`, `cart_duplicate_line`, `cart_item_unknown` (plus `money_not_cents` for a bad price).
 
 `cartTotals(...).lines` has `id`, `gross` and `rateBp`, so it plugs straight into `promotions.applyPromotion`.
 
@@ -179,6 +183,7 @@ const cart = addItem(emptyCart(), priceOf(shirt, "LINEN-SHIRT-M", { now: Date.no
 - `priceOf(product, variantId, { priceList?, now? })` - `{ id, sku, name, unitPrice, rateBp, basePrice, source }`; it
   fits the cart's `CartItemInput`. Order: variant price, replaced by the entry of the requested list, then lowered by
   a valid `"sale"` entry if cheaper. `source` is `"base"`, `"list"` or `"sale"`. Throws `catalog_variant_not_found`.
+  It answers for products that are off sale too (for lists and old orders): check `isAvailable` before you sell.
 - `isAvailable(product, { now?, variantId? })` - active, inside `availability`, and (with `variantId`) an existing,
   active variant. Never throws.
 - `validateProduct(product)` / `validateCatalog(products)` - return the input or throw. The catalog version also checks
@@ -220,7 +225,8 @@ const paid = commit(state, "o1"); // paid.state.stock["TEE-M"] is 3, paid.events
 - `createInventory({ sku: pieces })`, `emptyInventory()`.
 - `available(state, sku, now?)` - shelf stock minus active reservations. Throws `inventory_unknown_sku`.
 - `reserve(state, { sku, qty, orderId, expiresAt }, { now? })` - throws `out_of_stock` with `details.available` when
-  short. Ended holds are swept first (their `expired` events come back too). One reservation per SKU and order.
+  short. Ended holds are swept first (their `expired` events come back too). One reservation per SKU and order;
+  all reservations of one order end together, at the `expiresAt` of its first one.
 - `commit(state, orderId, { now? })` - the order is paid: its pieces leave the shelf. Throws when the hold ran out.
 - `release(state, orderId, { now? })` - the order is cancelled: its pieces are free again.
 - `expireReservations(state, now?)` - drops ended holds, one `expired` event each. Run it from a cron if you like;
@@ -233,7 +239,7 @@ const paid = commit(state, "o1"); // paid.state.stock["TEE-M"] is 3, paid.events
 ### Error codes
 
 `out_of_stock` (409, `details: { sku, requested, available }`), `inventory_unknown_sku` (404),
-`inventory_invalid_quantity`, `inventory_invalid_expiry`, `inventory_duplicate_reservation` (409),
+`inventory_invalid_quantity`, `inventory_invalid_expiry`, `inventory_invalid_time`, `inventory_duplicate_reservation` (409),
 `inventory_no_reservation` (404), `inventory_reservation_expired` (409), `inventory_reason_required`.
 
 ---
@@ -311,10 +317,12 @@ if (result.ok) result.discount; else result.message; // "This promo code has exp
 
 `Promotion` fields: `code`, `kind` ("percent" | "fixed"), `value` (percent 0..100 or cents), and optional `active`
 (default true), `minOrder` (cents), `validFrom` / `validTo` (same unit as `now`, inclusive, `null` = open),
-`maxUses`, `perCustomerLimit` (`null` = unlimited), `lineIds` (empty = all lines).
+`maxUses`, `perCustomerLimit` (`null` = unlimited; each needs its count in `usage`), `lineIds` (empty = all lines).
 
 A refusal (expired, used up) is a normal answer and is returned, not thrown. A broken promotion definition
-(percent 150, fractional cents) throws `promo_bad_definition`.
+(percent 150, fractional cents, a date that is not a number) throws `promo_bad_definition`. A promotion with a use limit but
+no count in `usage` throws `promo_usage_missing`. Count the use in the same step that creates the order (a store with
+versions), otherwise two orders at the same moment both get the last use.
 
 ---
 
@@ -379,7 +387,7 @@ Every operation returns `{ voucher, event }`: save `voucher`, append `event` to 
 
 Event: `{ type, code, at, amount, balanceBefore, balanceAfter, note }`, type is `voucher.issued | redeemed | voided | refunded`.
 Errors (KitError, status 409 unless noted): `voucher_void`, `voucher_expired`, `voucher_empty`, `insufficient_balance`,
-`refund_exceeds_initial`, `invalid_amount` (400).
+`refund_exceeds_initial`, `invalid_amount` (400), `invalid_time` (400: a missing or broken clock or end date).
 
 ### issueVoucher({ amount, currency, now, code?, codeOptions?, expiresAt?, validityDays? })
 ```ts
@@ -389,7 +397,7 @@ const { voucher, event } = issueVoucher({ amount: 5000, currency: "EUR", now: Da
 Code is generated with `codes.randomCode` unless you pass `code` (check that it is free in your store first).
 
 ### redeem(voucher, amount, now, reference?)
-Partial redemption. At exactly 0 the status becomes `redeemed`. `redeem(v, 1200, now, "order 17")`.
+Check `voucher.currency` against the order first. Partial redemption. At exactly 0 the status becomes `redeemed`. `redeem(v, 1200, now, "order 17")`.
 
 ### voidVoucher(voucher, now, reason?)
 Cancels the voucher (balance 0; the lost balance is the event `amount`). Redeemed or already void vouchers are refused.
@@ -522,7 +530,8 @@ confirmation. Import: `@franzai/shopkit/franzpay`. Amounts are integer cents. Al
 ```ts
 const fp = createFranzPay({ secretKey: process.env.FRANZPAY_SECRET_KEY! });
 ```
-Defaults: `apiBase` `https://franzpay.franzai.com/v1`, `fetch` globalThis.fetch. A `pk_` key throws `franzpay_bad_key`.
+Defaults: `apiBase` `https://franzpay.franzai.com/v1`, `fetch` globalThis.fetch. A `pk_` key throws `franzpay_bad_key`,
+an `apiBase` that is not https (except localhost) `franzpay_bad_api_base`.
 
 - `fp.createCheckoutSession({ lineItems, successUrl, cancelUrl, clientReferenceId, metadata?, idempotencyKey? })`
   -> session with `id`, `url` (send the customer there), `amount_total`. Line item: `{ name, unit_amount, quantity }`.
@@ -530,6 +539,7 @@ Defaults: `apiBase` `https://franzpay.franzai.com/v1`, `fetch` globalThis.fetch.
 - `fp.getCheckoutSession(id)` -> session (`payment_status`, `payment`, `client_reference_id`).
 - `isPaid(session)` -> true only when `payment_status === "paid"`.
 - `fp.createRefund({ payment, amount?, reason?, idempotencyKey? })` -> refund. `payment` is `session.payment` (`pi_...`).
+  Without the `amount` key everything left is refunded; a key with a broken value throws `franzpay_bad_amount`.
 - `fp.listEvents({ after?, limit?, type? })` -> `{ data, has_more }`. With `after` oldest first (poll loop: store the
   last id as cursor after fulfilling); without, newest first.
 - `fp.listPayments({ startingAfter?, limit? })` -> `{ data, has_more }`, newest first.
@@ -566,7 +576,8 @@ Returns the parsed event or throws `webhook_signature_missing | _malformed | _in
 const session = await confirmPayment(fp, event.data.object.id, { amount: order.totalCents, reference: order.id });
 ```
 Re-fetches the session with your secret key and checks paid + amount + reference. Throws `payment_not_paid`,
-`payment_amount_mismatch`, `payment_reference_mismatch`. Call it from webhook, poller and thank-you page alike; make
+`payment_amount_mismatch`, `payment_reference_mismatch`, `payment_session_mismatch`, and `payment_expected_invalid` when your
+amount or reference is missing. Call it from webhook, poller and thank-you page alike; make
 your own fulfilment idempotent (it is safe to call repeatedly).
 
 ---
@@ -802,16 +813,17 @@ const order = await readJson<{ email: string }>(request, { type: "object", requi
 return json({ id }, { status: 201 });
 ```
 
-### errorResponse(error) -> Response
-`KitError` -> its `status` and `{ error: { code, message, fix, details } }`. Anything else -> 500
-`internal_error` with a generic message (details are never leaked).
+### errorResponse(error, { report? }) -> Response
+A `KitError` about the visitor's request -> its `status` and `{ error: { code, message, fix, details } }`. Everything else
+(other exceptions, status 500 and above, errors marked `internal` such as answers of the payment service) -> a generic 5xx
+answer: visitors never see internal text. `report(error)` gets every hidden error, so write it to your log there.
 ```ts
-try { return await handle(request); } catch (error) { return errorResponse(error); }
+try { return await handle(request); } catch (error) { return errorResponse(error, { report: log }); }
 ```
 
 ### cors(response, { origins, request?, ... }) and preflight(request, options) -> Response | undefined
 `origins` is a list of exact origins or `"*"`. `cors` returns a copy of the response with `Access-Control-Allow-Origin`
-(and `Vary: Origin`) when the `request`'s `Origin` is allowed, otherwise the response unchanged. `preflight` answers an
+when the `request`'s `Origin` is allowed. With a list it always adds `Origin` to `Vary` and keeps what `Vary` already has. `preflight` answers an
 OPTIONS preflight with 204 (`methods`, `headers`, `maxAgeSeconds` optional) and returns `undefined` for every other request.
 ```ts
 const options = { origins: ["https://shop.example.com"] };
@@ -972,9 +984,10 @@ Stateless building blocks for login: signed tokens, magic links, cookies, rate l
 passed in as unix seconds (`now`), storage is yours. Import: `@franzai/shopkit/auth`.
 
 ### Signed tokens
-- `signValue(secret, payload, expires): Promise<string>` - `base64url(payload).expires.hmac`, safe in cookie or URL.
-  `const t = await signValue(secret, "user:42", now + 3600);`
-- `verifyValue(secret, value, now): Promise<VerifyResult>` - `{ ok: true, payload, expires }` or
+- `signValue(secret, payload, expires, purpose?): Promise<string>` - `base64url(payload).expires.hmac`, safe in cookie or URL.
+  Always give a `purpose`: a token made for one job is then refused everywhere else.
+  `const t = await signValue(secret, "user:42", now + 3600, "session");`
+- `verifyValue(secret, value, now, purpose?): Promise<VerifyResult>` - `{ ok: true, payload, expires }` or
   `{ ok: false, reason: "malformed" | "bad_signature" | "expired" }`.
 
 ### Magic links
@@ -988,15 +1001,17 @@ it until `expires`) and refuse a token whose `id` is already there. Without that
 ### Cookies (pure strings)
 - `serializeCookie(name, value, { maxAgeSec, path?, domain?, sameSite?, secure?, httpOnly? })` - `Set-Cookie` value;
   defaults `Path=/; SameSite=Lax; HttpOnly; Secure`. Throws `cookie_invalid` for values that could inject attributes.
-- `clearCookie(name, path?)` - expires the cookie.
+- `clearCookie(name, path?, domain?)` - expires the cookie; pass the same path and domain it was set with.
 - `parseCookies(header)` / `readCookie(header, name)` - from the request `Cookie` header.
 
 ### Rate limit (fixed window, state in, state out)
 - `decideRateLimit(state | undefined, now, { limit, windowSec }): { allowed, state, retryAfterSec }`
   ```ts
-  const d = decideRateLimit(decodeRateState(await kv.get(key)), now, { limit: 5, windowSec: 60 });
-  await kv.put(key, encodeRateState(d.state));
-  if (!d.allowed) return new Response("slow down", { status: 429, headers: { "Retry-After": String(d.retryAfterSec) } });
+  // `limits` is a sqlStore<RateState>: update() lets only one request at a time change the counter. Plain get + put
+  // would let many parallel requests read the same count and all pass.
+  let d: RateDecision | undefined;
+  await update(limits, key, (state) => (d = decideRateLimit(state, now, { limit: 5, windowSec: 60 })).state);
+  if (d?.allowed !== true) return new Response("slow down", { status: 429, headers: { "Retry-After": String(d?.retryAfterSec ?? 60) } });
   ```
 - `encodeRateState(state)` / `decodeRateState(text)` - string form for storage.
 
@@ -1026,7 +1041,8 @@ functions; clock, fetch and ids are parameters. Import: `@franzai/shopkit/mail`.
 ### Raw message
 - `buildRawMessage({ from: { address, name? }, to, subject, text, html, headers?, messageId, date, boundary })` -
   RFC 822 multipart/alternative, UTF-8 base64 parts, RFC 2047 subject and name, CRLF. Header-injection safe
-  (`mail_header_invalid` for line breaks, bad addresses, reserved or non-ASCII extra headers).
+  (`mail_header_invalid` for line breaks, bad addresses, reserved or non-ASCII extra headers;
+  Cc, Bcc, Sender and Return-Path are reserved).
 - Helpers: `encodeHeaderText`, `formatMailbox`, `foldHeader`, `base64Body`, `isAscii`, `formatRfc5322Date`.
 
 ### Daily caps in a time zone (DST safe)
@@ -1044,10 +1060,12 @@ functions; clock, fetch and ids are parameters. Import: `@franzai/shopkit/mail`.
 
 ### Transports
 `Transport = { send(message: MailMessage): Promise<{ messageId }> }` with `MailMessage = { from, to, subject, text,
-html, headers? }`. Errors are KitErrors: `mail_quota_exceeded`, `mail_unknown_mailbox` (permanent), `mail_send_failed`.
+html, headers? }`. Errors are KitErrors: `mail_quota_exceeded`, `mail_unknown_mailbox` and
+`mail_foreign_domain` (both permanent), `mail_header_invalid`, `mail_send_failed`.
 - `cloudflareTransport(env.EMAIL)` - Cloudflare Email Service binding, `send({ from: { email, name }, to, subject, text, html, headers })`.
-- `httpMailboxTransport({ baseUrl, serviceToken, fetch?, now?, uuid? })` - appends the raw message to
-  `/v1/mailboxes/<localpart>/folders/INBOX/messages` (internal mailboxes, no quota).
+- `httpMailboxTransport({ baseUrl, serviceToken, domains?, fetch?, now?, uuid? })` - appends the raw message to
+  `/v1/mailboxes/<localpart>/folders/INBOX/messages` (internal mailboxes, no quota). The API sees only the part before
+  the @, so mail to a domain not in `domains` (default: the sender's domain) is refused.
 
 ```ts
 const transport = isInternal(to, internalDomains) ? mailbox : cloudflareTransport(env.EMAIL);
@@ -1056,7 +1074,7 @@ try {
     headers: listUnsubscribeHeaders({ url: "https://shop.example/u/abc" }) });
 } catch (error) {
   const plan = planRetry({ now: Date.now(), failedAttempts: attempts, error: String(error),
-    permanent: isKitError(error) && error.code === "mail_unknown_mailbox" });
+    permanent: isKitError(error) && ["mail_unknown_mailbox", "mail_foreign_domain"].includes(error.code) });
 }
 ```
 
@@ -1086,7 +1104,8 @@ import { newJob, transition, claimDecision, backoffSchedule } from "@franzai/sho
 ### State machine
 Statuses: `queued`, `running`, `done`, `failed` (waiting for retry), `dead` (given up).
 - `newJob(runAt)` - a queued job.
-- `claimDecision(job, now)` - `{ claimable, reason }`; reasons `due`, `lease_expired`, `not_due`, `leased`, `finished`.
+- `claimDecision(job, now, policy?)` - `{ claimable, reason }`; reasons `due`, `lease_expired`, `not_due`, `leased`, `finished`,
+  `attempts_used` (the worker crashed in every attempt: send the event `fail`, the job becomes `dead`).
 - `transition(job, event, now, policy?)` - events `claim` (with `leaseSeconds`), `succeed`, `fail`, `requeue` (dead only).
   Illegal moves throw a `KitError` (`jobs.illegal_transition`).
 
@@ -1199,21 +1218,25 @@ import { anonymiseEmail, exportBundle, retentionCheck } from "@franzai/shopkit/p
 ```
 
 ### Anonymise
-- `anonymiseEmail(email)` - `deleted-<12 hex>@deleted.invalid`, same address (trimmed, lowercase) gives the same result.
-- `anonymiseName(name)` - `deleted customer <12 hex>`.
-- `hashPrefix(text)` - the 12 hex characters used above.
+Pass a `secret` (a long random value from your server settings) to the three functions below. Without it anyone who has
+the list can guess an address and check whether that person was a customer.
+- `anonymiseEmail(email, secret?)` - `deleted-<12 hex>@deleted.invalid`, same address (trimmed, lowercase) gives the same result.
+- `anonymiseName(name, secret?)` - `deleted customer <12 hex>`.
+- `hashPrefix(text, secret?)` - the 12 hex characters used above.
 - `planAnonymisation({ personal: { name: "label", email: "email", phone: "blank", note: "null" }, keep: ["gross"] }, prefix)`
   - replacement per personal field; fails (`privacy.field_clash`) if a field is also in `keep`.
-- `anonymiseRecord(record, plan)` - copy with personal fields replaced, all other fields untouched.
+- `anonymiseRecord(record, plan, keep?)` - copy with personal fields replaced, all other fields untouched. Nested fields are
+  planned with a path (`"address.name"`, also through lists). A field with a personal name that the plan does not cover
+  throws `privacy.field_missed`; name it in `keep` when it is not about the person (`["lines.name"]`).
 
 ```ts
-const plan = planAnonymisation({ personal: { email: "email" }, keep: ["gross"] }, await hashPrefix("a@b.at"));
+const plan = planAnonymisation({ personal: { email: "email" }, keep: ["gross"] }, await hashPrefix("a@b.at", env.PRIVACY_SECRET));
 anonymiseRecord({ email: "a@b.at", gross: 2500 }, plan); // { email: "deleted-...@deleted.invalid", gross: 2500 }
 ```
 
 ### Data export
 - `exportBundle(sections, { subject, generatedAt, exclude? })` - `{ format: "data-export-v1", generated_at, subject,
-  sections: { name: { count, records } } }`; `exclude` names fields (tokens, password hashes) removed everywhere.
+  sections: { name: { count, records } } }`; `exclude` names fields (tokens, password hashes) removed at every depth.
 - `exportBundleJson(bundle)` - pretty JSON text for download.
 
 ### Retention
@@ -1237,7 +1260,10 @@ import { needsApproval, requestApproval, approvalTransition } from "@franzai/sho
 ### Policy
 - `ApprovalPolicy` - `{ maxAmount?, maxRecipients?, alwaysKinds, perKind? }`; amounts in cents. `perKind` limits
   replace the global ones for that kind.
-- `needsApproval(policy, { kind, amount?, recipients? })` - true when the action is above a limit or in `alwaysKinds`.
+- `needsApproval(policy, { kind, amount?, recipients? })` - true when the action is above a limit or in `alwaysKinds`,
+  and when it cannot be judged: no number at all, or one that is negative, fractional or not a number.
+  With the global limits a missing number is fine when the other one is given (a refund has no recipients). Give a kind its
+  own `perKind` limits and every limited number becomes required.
 - `approvalReason(policy, action)` - the reason text, `undefined` when the action may run alone.
 
 ```ts
@@ -1247,7 +1273,8 @@ needsApproval(policy, { kind: "refund", amount: 25_000 }); // true
 
 ### State machine
 Statuses: `pending`, `approved`, `rejected`, `executed`, `expired`.
-- `requestApproval(now, ttlSeconds)` - new pending request.
+- `requestApproval(now, ttlSeconds)` - new pending request; `ttlSeconds` must be above 0.
+  Save the action (kind, amount, target) together with the request and run exactly that one after `execute`.
 - `approvalTransition(state, "approve" | "reject" | "execute" | "expire", now)` - new state; illegal moves throw a
   `KitError` (`approvals.illegal_transition`). Decisions are final; an expired request cannot be approved or executed;
   `execute` works once.
@@ -1304,12 +1331,16 @@ const r = await runAgent({ client, system: "You help customers.", messages: [{ r
 console.log(r.text, r.costUsd);
 ```
 
-### guardMoneyAction({ limit, amountOf, isApproved? }) -> (tool) => Tool
-Wraps a tool that moves money (integer cents). Up to `limit` it runs; above it the tool does NOT run and returns
-`{ status: "needs_approval", amount, limit, message }`; the loop marks that step `needsApproval: true` so your code
-can hand it to a person. `checkMoneyAction(policy, args)` gives the same decision without a tool.
+### guardMoneyAction({ limit, amountOf, isApproved?, movedBefore? }) -> (tool) => Tool
+Wraps a tool that moves money (integer cents). `limit` is the SUM the AI may move alone through this guard, over all calls
+and all tools it wraps: many small amounts reach it too. Make one guard per conversation and pass `movedBefore` (cents
+already moved without a person, from your database) so that a new chat does not start at zero. Above the limit, or when the
+call names no amount, the tool does NOT run and returns `{ status: "needs_approval", amount, limit, message }`; the loop marks that step `needsApproval: true` so your code
+can hand it to a person. `checkMoneyAction(policy, args, moved?)` gives the same decision without a tool.
+The guard knows amounts, not owners: check in `run` that the order belongs to the customer who is logged in (recipe 7).
 ```ts
-const refund = guardMoneyAction({ limit: 5000, amountOf: (a) => (a as { cents: number }).cents })(refundTool);
+const guard = guardMoneyAction({ limit: 5000, movedBefore: 1200, amountOf: (a) => (a as { cents?: number }).cents });
+const refund = guard(refundTool);
 ```
 
 ### Also exported
@@ -1366,3 +1397,20 @@ searchFaq(faq, "when does my delivery arrive")[0]?.entry.answer;
 ```ts
 const alerts = newAlerts(evaluateBudgets(budgets, actuals), () => "2026-12", fired);
 ```
+
+---
+
+## Module `time` (import from `@franzai/shopkit/time`)
+
+## time
+
+The clock checks every other module uses. A missing or broken time throws instead of making an expired login link,
+voucher or webhook look valid. Import: `@franzai/shopkit/time`.
+
+- `assertMillis(value, label?, code?)` - returns the value when it is a finite number (milliseconds), else throws `time_invalid`.
+  `assertMillis(Date.now())`
+- `assertUnixSeconds(value, label?, code?)` - the same for unix SECONDS; also refuses milliseconds passed by mistake.
+  `assertUnixSeconds(Math.floor(Date.now() / 1000) + 900, "expires")`
+- `DAY_MS`, `DAY_SECONDS`, `MAX_UNIX_SECONDS`.
+
+Which unit? `auth`, `approvals`, `jobs`, `privacy` and `reconcile` use unix seconds. All other modules use milliseconds.

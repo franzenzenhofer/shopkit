@@ -24,6 +24,7 @@ const cart = addItem(emptyCart(), priceOf(shirt, "LINEN-SHIRT-M", { now: Date.no
 - `priceOf(product, variantId, { priceList?, now? })` - `{ id, sku, name, unitPrice, rateBp, basePrice, source }`; it
   fits the cart's `CartItemInput`. Order: variant price, replaced by the entry of the requested list, then lowered by
   a valid `"sale"` entry if cheaper. `source` is `"base"`, `"list"` or `"sale"`. Throws `catalog_variant_not_found`.
+  It answers for products that are off sale too (for lists and old orders): check `isAvailable` before you sell.
 - `isAvailable(product, { now?, variantId? })` - active, inside `availability`, and (with `variantId`) an existing,
   active variant. Never throws.
 - `validateProduct(product)` / `validateCatalog(products)` - return the input or throw. The catalog version also checks

@@ -1,5 +1,6 @@
 import { randomCode, type CodeOptions } from "../codes/index.ts";
 import { fail } from "../errors/index.ts";
+import { assertMillis, DAY_MS } from "../time/index.ts";
 
 export type VoucherStatus = "active" | "redeemed" | "void" | "expired";
 
@@ -57,7 +58,7 @@ export interface VoucherSummary {
   readonly redeemable: boolean;
 }
 
-const DAY_MS = 86_400_000;
+const requireClock = (now: number, label = "now"): number => assertMillis(now, label, "invalid_time");
 
 const requireAmount = (amount: number, field: string): void => {
   if (!Number.isSafeInteger(amount) || amount < 1) {
@@ -73,10 +74,12 @@ const event = (voucher: Voucher, type: VoucherEventType, facts: EventFacts): Vou
 
 /** The status a voucher really has at `now`: an active voucher past its expiry counts as expired. */
 export const effectiveStatus = (voucher: Voucher, now: number): VoucherStatus =>
-  voucher.status === "active" && voucher.expiresAt !== null && voucher.expiresAt <= now ? "expired" : voucher.status;
+  voucher.status === "active" && voucher.expiresAt !== null && requireClock(voucher.expiresAt, "expiresAt") <= requireClock(now)
+    ? "expired" : voucher.status;
 
 const resolveExpiry = (options: IssueOptions): number | null => {
-  if (options.expiresAt !== undefined) return options.expiresAt;
+  if (options.expiresAt === null) return null;
+  if (options.expiresAt !== undefined) return requireClock(options.expiresAt, "expiresAt");
   if (options.validityDays === undefined) return null;
   requireAmount(options.validityDays, "validityDays");
   return options.now + options.validityDays * DAY_MS;
@@ -85,6 +88,7 @@ const resolveExpiry = (options: IssueOptions): number | null => {
 /** Creates a new active voucher worth `amount`. */
 export const issueVoucher = (options: IssueOptions): VoucherResult => {
   requireAmount(options.amount, "Amount");
+  requireClock(options.now);
   const voucher: Voucher = { code: options.code ?? randomCode(options.codeOptions), initial: options.amount,
     balance: options.amount, currency: options.currency, expiresAt: resolveExpiry(options), status: "active" };
   const issued = { ...event(voucher, "voucher.issued", { at: options.now, amount: options.amount, note: "" }), balanceBefore: 0 };
@@ -93,13 +97,6 @@ export const issueVoucher = (options: IssueOptions): VoucherResult => {
 
 const refuse = (voucher: Voucher, code: string, message: string, fix: string): never =>
   fail({ status: 409, code, message: `Voucher ${voucher.code} ${message}`, fix, details: { code: voucher.code } });
-
-const requireClock = (now: number): void => {
-  if (!Number.isFinite(now)) {
-    fail({ code: "invalid_time", message: `now ${String(now)} is not a finite timestamp.`,
-      fix: "Pass the current time in milliseconds, for example Date.now()." });
-  }
-};
 
 const requireUsable = (voucher: Voucher, now: number): void => {
   requireClock(now);
@@ -124,6 +121,7 @@ export const redeem = (voucher: Voucher, amount: number, now: number, reference 
 
 /** Cancels a voucher. Its remaining balance is recorded in the event. A fully redeemed voucher cannot be voided. */
 export const voidVoucher = (voucher: Voucher, now: number, reason = ""): VoucherResult => {
+  requireClock(now);
   if (voucher.status === "void") refuse(voucher, "voucher_void", "is already void.", "Nothing to do.");
   if (voucher.status === "redeemed") {
     refuse(voucher, "voucher_empty", "is fully redeemed and cannot be voided.", "Nothing to cancel.");

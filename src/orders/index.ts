@@ -68,9 +68,10 @@ const illegal = (order: OrderState, event: OrderEvent): never =>
       : `Use one of: ${allowedEvents(order).join(", ")}.`,
     details: { status: order.status, event: event.type } });
 
-const applyRefund = <T extends OrderState>(order: T, amount: number | undefined): T => {
+/** Only a missing `amount` key means "everything": a key that is there but empty is a mistake and refused. */
+const applyRefund = <T extends OrderState>(order: T, event: { readonly amount?: number }): T => {
   const remaining = refundableAmount(order);
-  const cents = amount ?? remaining;
+  const cents = "amount" in event ? Number(event.amount ?? Number.NaN) : remaining;
   if (!Number.isInteger(cents) || cents < 1 || cents > remaining) {
     fail({ status: 400, code: "invalid_refund_amount",
       message: `Refund ${String(cents)} is outside 1 to ${remaining}, the part not yet refunded.`,
@@ -89,6 +90,6 @@ const TARGET: Readonly<Record<Exclude<OrderEventType, "refund">, OrderStatus>> =
 export const transition = <T extends OrderState>(order: T, event: OrderEvent): T => {
   assertState(order);
   if (!allowedEvents(order).includes(event.type)) return illegal(order, event);
-  if (event.type === "refund") return applyRefund(order, event.amount);
+  if (event.type === "refund") return applyRefund(order, event);
   return { ...order, status: TARGET[event.type] };
 };

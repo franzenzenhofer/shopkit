@@ -1,3 +1,4 @@
+import { fail } from "../errors/index.ts";
 import type {
   Finding, FindingKind, OrderRecord, PaymentRecord, ReconcileOptions, RefundRecord, Severity, SuggestedAction,
 } from "./types.ts";
@@ -42,12 +43,13 @@ const primaryOf = (order: OrderRecord, payments: readonly PaymentRecord[]): Paym
 
 const byCreated = (a: PaymentRecord, b: PaymentRecord): number => a.created - b.created || a.id.localeCompare(b.id);
 
-const duplicateFinding = (order: OrderRecord, duplicates: readonly PaymentRecord[]): Finding | undefined => {
+/** Only when one payment covers the whole order is another one a duplicate; parts of a split payment need a person. */
+const duplicateFinding = (order: OrderRecord, duplicates: readonly PaymentRecord[], covered: boolean): Finding | undefined => {
   const open = duplicates.filter((p) => remaining(p) > 0);
   if (open.length === 0) return undefined;
-  return finding({ kind: "double_payment", action: "refund_duplicate", orderId: order.id,
+  return finding({ kind: "double_payment", action: covered ? "refund_duplicate" : "investigate", orderId: order.id,
     paymentIds: open.map((p) => p.id), expected: 0, actual: sum(open.map(remaining)),
-    detail: `Order ${order.id} was paid ${open.length + 1} times; ${open.length} extra payment(s) can be refunded.` });
+    detail: `Order ${order.id} was paid ${open.length + 1} times; ${open.length} extra payment(s)${covered ? " can be refunded" : ", none covers the total alone"}.` });
 };
 
 const primaryFindings = (order: OrderRecord, payment: PaymentRecord, refunds: readonly RefundRecord[]): Finding[] => {
@@ -64,7 +66,7 @@ const primaryFindings = (order: OrderRecord, payment: PaymentRecord, refunds: re
       actual: payment.amount, detail: `Payment ${payment.id} is received but the order is '${order.status}'.` }));
   }
   const ours = sum(refunds.filter((r) => r.orderId === order.id).map((r) => r.amount));
-  if (ours !== payment.amountRefunded) {
+  if (ours !== payment.amountRefunded || payment.amountRefunded > payment.amount) {
     found.push(finding({ ...base, kind: "refund_mismatch", action: "investigate", expected: ours,
       actual: payment.amountRefunded, detail: `Provider refunded ${payment.amountRefunded}, shop recorded ${ours}.` }));
   }
@@ -83,7 +85,8 @@ const withPayments = (order: OrderRecord, payments: readonly PaymentRecord[], re
   const found = primary === undefined ? [] : primaryFindings(order, primary, refunds);
   if (stray !== undefined) found.push(strayPaymentFinding(order, stray));
   if (primary === undefined && PAID_STATUSES.has(order.status)) found.push(missingPayment(order));
-  const duplicate = duplicateFinding(order, sorted.filter((p) => p !== primary && p !== stray));
+  const duplicate = duplicateFinding(order, sorted.filter((p) => p !== primary && p !== stray),
+    (primary ?? stray)?.amount === order.gross);
   return duplicate === undefined ? found : [...found, duplicate];
 };
 
@@ -130,6 +133,14 @@ const groupByOrder = (orders: readonly OrderRecord[], payments: readonly Payment
   return { groups, strays };
 };
 
+const checkOptions = (options: ReconcileOptions): void => {
+  for (const field of ["now", "staleAfterSeconds", "bankTransferDueSeconds"] as const) {
+    if (!Number.isFinite(options[field])) {
+      fail({ code: "reconcile.bad_options", message: `${field} is ${String(options[field])}, not a number of seconds.`, fix: `Pass ${field} in seconds.` });
+    }
+  }
+};
+
 /**
  * Compares the provider's received payments with the shop's orders and refunds and lists every discrepancy.
  * Pass only orders whose payment falls inside the payment window (plus all pending orders), else paid orders
@@ -137,8 +148,10 @@ const groupByOrder = (orders: readonly OrderRecord[], payments: readonly Payment
  */
 export const reconcile = (payments: readonly PaymentRecord[], allOrders: readonly OrderRecord[],
   refunds: readonly RefundRecord[], options: ReconcileOptions): readonly Finding[] => {
+  checkOptions(options);
   const orders = allOrders.filter((o) => !isManual(o, options));
-  const { groups, strays } = groupByOrder(orders, payments);
+  const once = [...new Map(payments.map((payment) => [payment.id, payment])).values()]; // overlapping pages list one twice
+  const { groups, strays } = groupByOrder(orders, once);
   const found = [
     ...allOrders.filter((o) => isManual(o, options)).flatMap((order) => bankTransferFindings(order, options)),
     ...orders.flatMap((order) => {

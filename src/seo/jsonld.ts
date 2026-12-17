@@ -1,5 +1,5 @@
 import { fail } from "../errors/index.ts";
-import { assertCents, type Cents } from "../money/index.ts";
+import { assertCents, decimalString, type Cents } from "../money/index.ts";
 
 export type JsonLd = Readonly<Record<string, unknown>>;
 
@@ -61,7 +61,7 @@ const assertAbsolute = (field: string, value: string): string => {
 };
 
 /** 11999 -> "119.99": Google wants a number with "." as decimal separator; a string avoids float output. */
-export const priceString = (cents: Cents): string => `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+export const priceString = (cents: Cents): string => decimalString(assertCents(cents, "price"));
 
 const gtinChecks = (digits: string): boolean => {
   const body = [...digits.slice(0, -1)].reverse().reduce((sum, digit, index) => sum + Number(digit) * (index % 2 === 0 ? 3 : 1), 0);

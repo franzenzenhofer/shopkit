@@ -19,11 +19,13 @@ export const SCORE_EXACT = 3;
 export const SCORE_PREFIX = 2;
 export const SCORE_TYPO = 1;
 export const MIN_TYPO_LENGTH = 5;
+/** Longer search texts are refused: the work grows with every word and the text comes from a visitor. */
+export const MAX_QUERY_LENGTH = 200;
 
 const scoreWord = (queryWord: string, word: string): number => {
   if (word === queryWord) return SCORE_EXACT;
   if (word.startsWith(queryWord)) return SCORE_PREFIX;
-  if (queryWord.length >= MIN_TYPO_LENGTH && editDistance(queryWord, word) <= 1) return SCORE_TYPO;
+  if (queryWord.length >= MIN_TYPO_LENGTH && editDistance(queryWord, word, 1) <= 1) return SCORE_TYPO;
   return 0;
 };
 
@@ -52,6 +54,9 @@ const scoreItem = (item: unknown, queryWords: readonly string[], options: Search
  * multiplied by the field weight. Best first; equal scores keep the input order.
  */
 export const searchProducts = <T>(items: readonly T[], query: string, options: SearchOptions): readonly SearchHit<T>[] => {
+  if (query.length > MAX_QUERY_LENGTH) {
+    return fail({ code: "search_query_too_long", message: `The search text is longer than ${MAX_QUERY_LENGTH} characters.`, fix: "Use fewer words." });
+  }
   const queryWords = tokenize(query);
   if (queryWords.length === 0) {
     return fail({ code: "search_empty_query", message: "The search text has no words.",

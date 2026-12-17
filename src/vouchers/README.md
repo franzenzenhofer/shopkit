@@ -6,7 +6,7 @@ Every operation returns `{ voucher, event }`: save `voucher`, append `event` to 
 
 Event: `{ type, code, at, amount, balanceBefore, balanceAfter, note }`, type is `voucher.issued | redeemed | voided | refunded`.
 Errors (KitError, status 409 unless noted): `voucher_void`, `voucher_expired`, `voucher_empty`, `insufficient_balance`,
-`refund_exceeds_initial`, `invalid_amount` (400).
+`refund_exceeds_initial`, `invalid_amount` (400), `invalid_time` (400: a missing or broken clock or end date).
 
 ## issueVoucher({ amount, currency, now, code?, codeOptions?, expiresAt?, validityDays? })
 ```ts
@@ -16,7 +16,7 @@ const { voucher, event } = issueVoucher({ amount: 5000, currency: "EUR", now: Da
 Code is generated with `codes.randomCode` unless you pass `code` (check that it is free in your store first).
 
 ## redeem(voucher, amount, now, reference?)
-Partial redemption. At exactly 0 the status becomes `redeemed`. `redeem(v, 1200, now, "order 17")`.
+Check `voucher.currency` against the order first. Partial redemption. At exactly 0 the status becomes `redeemed`. `redeem(v, 1200, now, "order 17")`.
 
 ## voidVoucher(voucher, now, reason?)
 Cancels the voucher (balance 0; the lost balance is the event `amount`). Redeemed or already void vouchers are refused.

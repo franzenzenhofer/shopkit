@@ -24,8 +24,12 @@ export const textForms = (text: string): readonly string[] =>
 export const tokenize = (text: string, options: NormalizeOptions = {}): readonly string[] =>
   normalizeText(text, options).split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "");
 
-/** Damerau-Levenshtein distance (optimal string alignment): inserts, deletes, substitutions, swapped neighbours. */
-export const editDistance = (a: string, b: string): number => {
+/**
+ * Damerau-Levenshtein distance (optimal string alignment): inserts, deletes, substitutions, swapped neighbours. With `max`
+ * words whose lengths differ by more are not compared: the result is then just `max + 1`.
+ */
+export const editDistance = (a: string, b: string, max = Infinity): number => {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
   const rows: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
   for (let j = 1; j <= b.length; j += 1) (rows[0] as number[])[j] = j;
   for (let i = 1; i <= a.length; i += 1) {

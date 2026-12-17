@@ -1,5 +1,6 @@
 import { hmacSha256Hex, safeEqual } from "../crypto/index.ts";
 import { fail } from "../errors/index.ts";
+import { assertMillis } from "../time/index.ts";
 import type { FranzPayEvent } from "./types.ts";
 
 export const DEFAULT_TOLERANCE_SECONDS = 300;
@@ -44,7 +45,10 @@ export const verifyWebhook = async (input: VerifyWebhookInput): Promise<FranzPay
   const { t, v1 } = parseHeader(input.header as string);
   if (!Number.isFinite(t) || v1.length === 0) invalid("webhook_signature_malformed", "The FranzPay-Signature header is not t=...,v1=....");
   const tolerance = input.toleranceSeconds ?? DEFAULT_TOLERANCE_SECONDS;
-  const ageSeconds = Math.abs((input.now ?? Date.now()) / 1000 - t);
+  if (!Number.isFinite(tolerance) || tolerance < 0) {
+    fail({ code: "webhook_bad_tolerance", message: `toleranceSeconds ${String(tolerance)} is not a number of seconds.`, fix: "Pass for example 300.", status: 500 });
+  }
+  const ageSeconds = Math.abs(assertMillis(input.now ?? Date.now()) / 1000 - t);
   if (ageSeconds > tolerance) invalid("webhook_too_old", `The signature timestamp is ${Math.round(ageSeconds)} s away from now (limit ${tolerance} s).`);
   const expected = await hmacSha256Hex(input.secret, `${t}.${input.payload}`);
   if (!v1.some((candidate) => safeEqual(candidate, expected))) invalid("webhook_signature_invalid", "The signature does not match this body and secret.");

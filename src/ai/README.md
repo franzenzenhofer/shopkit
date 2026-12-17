@@ -44,12 +44,16 @@ const r = await runAgent({ client, system: "You help customers.", messages: [{ r
 console.log(r.text, r.costUsd);
 ```
 
-## guardMoneyAction({ limit, amountOf, isApproved? }) -> (tool) => Tool
-Wraps a tool that moves money (integer cents). Up to `limit` it runs; above it the tool does NOT run and returns
-`{ status: "needs_approval", amount, limit, message }`; the loop marks that step `needsApproval: true` so your code
-can hand it to a person. `checkMoneyAction(policy, args)` gives the same decision without a tool.
+## guardMoneyAction({ limit, amountOf, isApproved?, movedBefore? }) -> (tool) => Tool
+Wraps a tool that moves money (integer cents). `limit` is the SUM the AI may move alone through this guard, over all calls
+and all tools it wraps: many small amounts reach it too. Make one guard per conversation and pass `movedBefore` (cents
+already moved without a person, from your database) so that a new chat does not start at zero. Above the limit, or when the
+call names no amount, the tool does NOT run and returns `{ status: "needs_approval", amount, limit, message }`; the loop marks that step `needsApproval: true` so your code
+can hand it to a person. `checkMoneyAction(policy, args, moved?)` gives the same decision without a tool.
+The guard knows amounts, not owners: check in `run` that the order belongs to the customer who is logged in (recipe 7).
 ```ts
-const refund = guardMoneyAction({ limit: 5000, amountOf: (a) => (a as { cents: number }).cents })(refundTool);
+const guard = guardMoneyAction({ limit: 5000, movedBefore: 1200, amountOf: (a) => (a as { cents?: number }).cents });
+const refund = guard(refundTool);
 ```
 
 ## Also exported

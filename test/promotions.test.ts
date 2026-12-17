@@ -70,7 +70,7 @@ describe("validatePromotion", () => {
     expect(reasonOf(limited, { totalUses: 99, customerUses: 0 })).toBe("ok");
     expect(reasonOf(limited, { totalUses: 100, customerUses: 0 })).toBe("max_uses");
     expect(reasonOf(limited, { totalUses: 5, customerUses: 1 })).toBe("customer_limit");
-    expect(reasonOf({ ...base, maxUses: 0 })).toBe("max_uses");
+    expect(reasonOf({ ...base, maxUses: 0 }, { totalUses: 0 })).toBe("max_uses");
   });
 
   it("refusals carry a message", () => {

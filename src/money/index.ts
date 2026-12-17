@@ -60,6 +60,12 @@ export const toCents = (amount: number): Cents => {
 /** 1250 -> 12.5. For display maths only, never for storing money. */
 export const fromCents = (cents: Cents): number => assertCents(cents, "cents", { min: -Number.MAX_SAFE_INTEGER }) / CENTS_PER_UNIT;
 
+/** -1250 -> "-12.50": plain digits for files, feeds and QR codes, no currency and no thousands separator. */
+export const decimalString = (cents: Cents, separator: "." | "," = "."): string => {
+  const abs = Math.abs(assertCents(cents, "cents", { min: -Number.MAX_SAFE_INTEGER }));
+  return `${cents < 0 ? "-" : ""}${Math.floor(abs / CENTS_PER_UNIT)}${separator}${String(abs % CENTS_PER_UNIT).padStart(2, "0")}`;
+};
+
 /** value * numerator / denominator, rounded half away from zero, exact (BigInt inside, no float drift). */
 export const scaleRound = (value: number, numerator: number, denominator: number): number => {
   if (!Number.isSafeInteger(value) || !Number.isSafeInteger(numerator) || !Number.isSafeInteger(denominator)
@@ -70,7 +76,9 @@ export const scaleRound = (value: number, numerator: number, denominator: number
   const product = BigInt(value) * BigInt(numerator);
   const abs = product < 0n ? -product : product;
   const rounded = (2n * abs + BigInt(denominator)) / (2n * BigInt(denominator));
-  return Number(product < 0n ? -rounded : rounded);
+  const result = Number(product < 0n ? -rounded : rounded);
+  return Number.isSafeInteger(result) ? result
+    : fail({ code: "money_bad_scale", message: "The result is too large to be exact.", fix: "Check the factors.", details: { value, numerator, denominator } });
 };
 
 /** Percentage of an amount, rounded half away from zero: percentOf(1050, 20) is 210. Up to 2 decimals in percent. */

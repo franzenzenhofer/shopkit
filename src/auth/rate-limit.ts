@@ -1,4 +1,5 @@
 import { fail } from "../errors/index.ts";
+import { assertUnixSeconds } from "../time/index.ts";
 
 /** Fixed-window counter: the window opens with the first hit and closes `windowSec` later. */
 export interface RateState {
@@ -24,6 +25,7 @@ export interface RateRule {
  * `rule.windowSec`. Pure: load the state from your storage (undefined for a new key), store `decision.state` back.
  */
 export const decideRateLimit = (state: RateState | undefined, now: number, rule: RateRule): RateDecision => {
+  assertUnixSeconds(now);
   const { limit, windowSec } = rule;
   if (!Number.isInteger(limit) || limit < 0 || !Number.isFinite(windowSec) || windowSec <= 0) {
     fail({ code: "rate_limit_bad_rule", message: `Rate rule limit ${String(limit)} / window ${String(windowSec)}s is not valid.`,

@@ -7,11 +7,24 @@ export const json = (data: unknown, init: ResponseInit = {}): Response => {
   return new Response(JSON.stringify(data), { ...init, headers });
 };
 
-/** KitError -> its status and `toJSON()`; anything else -> 500 with a generic message (details are never leaked). */
-export const errorResponse = (error: unknown): Response => {
-  if (isKitError(error)) return json(error.toJSON(), { status: error.status });
-  return json({ error: { code: "internal_error", message: "Internal server error.",
-    fix: "Try again later; if it persists, check the server logs.", details: {} } }, { status: 500 });
+export interface ErrorResponseOptions {
+  /** Called with every error whose text is hidden from the visitor: write it to your log here. */
+  readonly report?: (error: unknown) => void;
+}
+
+const SERVER_ERROR = 500;
+
+/**
+ * A KitError about the visitor's own request -> its status and `toJSON()`. Everything else (another exception, a status
+ * of 500 or more, an error marked `internal` such as an answer of the payment service) -> a generic 5xx answer. Visitors
+ * never see internal text; pass `report` to log it.
+ */
+export const errorResponse = (error: unknown, options: ErrorResponseOptions = {}): Response => {
+  if (isKitError(error) && !error.internal && error.status < SERVER_ERROR) return json(error.toJSON(), { status: error.status });
+  options.report?.(error);
+  return json({ error: { code: isKitError(error) ? error.code : "internal_error", message: "Internal server error.",
+    fix: "Try again later; if it persists, check the server logs.", details: {} } },
+  { status: isKitError(error) ? Math.max(error.status, SERVER_ERROR) : SERVER_ERROR });
 };
 
 export interface CorsOptions {
@@ -36,34 +49,37 @@ const allowedOrigin = (options: CorsOptions): string | undefined => {
   return origin !== null && options.origins.includes(origin) ? origin : undefined;
 };
 
-const withHeaders = (response: Response, extra: Readonly<Record<string, string>>): Response => {
-  const headers = new Headers(response.headers);
-  for (const [name, value] of Object.entries(extra)) headers.set(name, value);
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+/** Adds a name to `Vary` and keeps what is there: caches need every reason why an answer differs. */
+const addVary = (headers: Headers, name: string): void => {
+  const present = (headers.get("vary") ?? "").split(",").map((part) => part.trim()).filter((part) => part !== "");
+  if (present.includes("*") || present.some((part) => part.toLowerCase() === name.toLowerCase())) return;
+  headers.set("vary", [...present, name].join(", "));
 };
 
-const originHeaders = (options: CorsOptions): Record<string, string> => {
+/** Sets the CORS origin headers. With a list of origins the answer depends on the Origin, allowed or not. */
+const setOrigin = (headers: Headers, options: CorsOptions): string | undefined => {
   const origin = allowedOrigin(options);
-  if (origin === undefined) return {};
-  return origin === "*" ? { "access-control-allow-origin": "*" } : { "access-control-allow-origin": origin, vary: "Origin" };
+  if (options.origins !== "*") addVary(headers, "Origin");
+  if (origin !== undefined) headers.set("access-control-allow-origin", origin);
+  return origin;
 };
 
-/** Returns a copy of `response` with CORS headers when the request's origin is allowed; unchanged otherwise. */
+/** Returns a copy of `response` with `Vary: Origin`, and with the CORS header when the request's origin is allowed. */
 export const cors = (response: Response, options: CorsOptions): Response => {
-  const headers = originHeaders(options);
-  return Object.keys(headers).length === 0 ? response : withHeaders(response, headers);
+  const headers = new Headers(response.headers);
+  setOrigin(headers, options);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 };
 
 /** Answers a CORS preflight (OPTIONS with `Access-Control-Request-Method`) with 204; returns `undefined` for any other request. */
 export const preflight = (request: Request, options: Omit<CorsOptions, "request">): Response | undefined => {
   if (request.method !== "OPTIONS" || request.headers.get("access-control-request-method") === null) return undefined;
-  const allowed = originHeaders({ ...options, request });
-  if (Object.keys(allowed).length === 0) return new Response(null, { status: 204 });
-  return new Response(null, { status: 204, headers: {
-    ...allowed,
-    "access-control-allow-methods": (options.methods ?? DEFAULT_METHODS).join(", "),
-    "access-control-allow-headers": options.headers?.join(", ")
-      ?? request.headers.get("access-control-request-headers") ?? DEFAULT_HEADERS,
-    "access-control-max-age": String(options.maxAgeSeconds ?? DEFAULT_MAX_AGE),
-  } });
+  const headers = new Headers();
+  if (setOrigin(headers, { ...options, request }) === undefined) return new Response(null, { status: 204, headers });
+  if (options.headers === undefined) addVary(headers, "Access-Control-Request-Headers");
+  headers.set("access-control-allow-methods", (options.methods ?? DEFAULT_METHODS).join(", "));
+  headers.set("access-control-allow-headers", options.headers?.join(", ")
+    ?? request.headers.get("access-control-request-headers") ?? DEFAULT_HEADERS);
+  headers.set("access-control-max-age", String(options.maxAgeSeconds ?? DEFAULT_MAX_AGE));
+  return new Response(null, { status: 204, headers });
 };

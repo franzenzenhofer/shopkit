@@ -8,6 +8,8 @@ export interface KitErrorInit {
   readonly fix: string;
   readonly status?: number;
   readonly details?: Readonly<Record<string, unknown>>;
+  /** True when message and details are for you, not for visitors: `http.errorResponse` then hides them. */
+  readonly internal?: boolean;
 }
 
 export class KitError extends Error {
@@ -15,6 +17,7 @@ export class KitError extends Error {
   readonly fix: string;
   readonly status: number;
   readonly details: Readonly<Record<string, unknown>>;
+  readonly internal: boolean;
 
   constructor(init: KitErrorInit) {
     super(init.message);
@@ -23,6 +26,7 @@ export class KitError extends Error {
     this.fix = init.fix;
     this.status = init.status ?? 400;
     this.details = init.details ?? {};
+    this.internal = init.internal ?? false;
   }
 
   /** Plain JSON shape for API answers: `{ error: { code, message, fix, details } }`. */

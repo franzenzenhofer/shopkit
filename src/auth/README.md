@@ -4,9 +4,10 @@ Stateless building blocks for login: signed tokens, magic links, cookies, rate l
 passed in as unix seconds (`now`), storage is yours. Import: `@franzai/shopkit/auth`.
 
 ## Signed tokens
-- `signValue(secret, payload, expires): Promise<string>` - `base64url(payload).expires.hmac`, safe in cookie or URL.
-  `const t = await signValue(secret, "user:42", now + 3600);`
-- `verifyValue(secret, value, now): Promise<VerifyResult>` - `{ ok: true, payload, expires }` or
+- `signValue(secret, payload, expires, purpose?): Promise<string>` - `base64url(payload).expires.hmac`, safe in cookie or URL.
+  Always give a `purpose`: a token made for one job is then refused everywhere else.
+  `const t = await signValue(secret, "user:42", now + 3600, "session");`
+- `verifyValue(secret, value, now, purpose?): Promise<VerifyResult>` - `{ ok: true, payload, expires }` or
   `{ ok: false, reason: "malformed" | "bad_signature" | "expired" }`.
 
 ## Magic links
@@ -20,15 +21,17 @@ it until `expires`) and refuse a token whose `id` is already there. Without that
 ## Cookies (pure strings)
 - `serializeCookie(name, value, { maxAgeSec, path?, domain?, sameSite?, secure?, httpOnly? })` - `Set-Cookie` value;
   defaults `Path=/; SameSite=Lax; HttpOnly; Secure`. Throws `cookie_invalid` for values that could inject attributes.
-- `clearCookie(name, path?)` - expires the cookie.
+- `clearCookie(name, path?, domain?)` - expires the cookie; pass the same path and domain it was set with.
 - `parseCookies(header)` / `readCookie(header, name)` - from the request `Cookie` header.
 
 ## Rate limit (fixed window, state in, state out)
 - `decideRateLimit(state | undefined, now, { limit, windowSec }): { allowed, state, retryAfterSec }`
   ```ts
-  const d = decideRateLimit(decodeRateState(await kv.get(key)), now, { limit: 5, windowSec: 60 });
-  await kv.put(key, encodeRateState(d.state));
-  if (!d.allowed) return new Response("slow down", { status: 429, headers: { "Retry-After": String(d.retryAfterSec) } });
+  // `limits` is a sqlStore<RateState>: update() lets only one request at a time change the counter. Plain get + put
+  // would let many parallel requests read the same count and all pass.
+  let d: RateDecision | undefined;
+  await update(limits, key, (state) => (d = decideRateLimit(state, now, { limit: 5, windowSec: 60 })).state);
+  if (d?.allowed !== true) return new Response("slow down", { status: 429, headers: { "Retry-After": String(d?.retryAfterSec ?? 60) } });
   ```
 - `encodeRateState(state)` / `decodeRateState(text)` - string form for storage.
 

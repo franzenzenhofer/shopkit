@@ -1,6 +1,6 @@
 {
   "name": "@franzai/shopkit",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Functional TypeScript building blocks for small online shops: money, VAT, carts, vouchers, orders, FranzPay play-money payments, bank transfer, storage, HTTP, catalog, inventory, search, mail, jobs, accounting, AI tools. No UI, zero runtime dependencies.",
   "type": "module",
   "license": "MIT",
@@ -20,6 +20,7 @@
     "dist",
     "dist-cli",
     "docs",
+    "!docs/ROLLOUT-PROMPT.md",
     "skills",
     "examples",
     "README.md",

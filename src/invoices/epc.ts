@@ -1,10 +1,10 @@
+import { IBAN_LENGTHS, ibanChecksumOk, validateIban } from "../checkout/index.ts";
 import { fail } from "../errors/index.ts";
-import { assertCents, type Cents } from "../money/index.ts";
+import { assertCents, decimalString, type Cents } from "../money/index.ts";
 
 /** Longest QR payload the guideline allows, in bytes. */
 export const EPC_MAX_PAYLOAD_BYTES = 331;
 const MAX_NAME = 70;
-const MAX_IBAN = 34;
 const MAX_REFERENCE = 35;
 const MAX_TEXT = 140;
 const MAX_AMOUNT_CENTS = 99_999_999_999;
@@ -29,19 +29,15 @@ export interface EpcQrInput {
 const bad = (field: string, message: string, fix: string): never =>
   fail({ code: "epc_invalid", message: `${field}: ${message}`, fix, details: { field } });
 
-const ibanRemainder = (iban: string): number => {
-  const moved = iban.slice(4) + iban.slice(0, 4);
-  const digits = [...moved].map((char) => (/[A-Z]/.test(char) ? String(char.charCodeAt(0) - 55) : char)).join("");
-  return [...digits].reduce((rest, digit) => (rest * 10 + Number(digit)) % 97, 0);
-};
-
-/** Upper-case IBAN without spaces; throws `epc_invalid` when the shape or the mod-97 check fails. */
+/**
+ * Upper-case IBAN without spaces; throws `epc_invalid` when it is wrong. Countries the `checkout` module knows get its full
+ * check (length, structure, check digits), all others shape and check digits.
+ */
 export const normaliseIban = (iban: string): string => {
   const clean = iban.replace(/\s+/g, "").toUpperCase();
-  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{1,30}$/.test(clean) || clean.length > MAX_IBAN || ibanRemainder(clean) !== 1) {
-    bad("iban", `"${iban}" is not a valid IBAN.`, "Pass the IBAN, e.g. DE71110220330123456789.");
-  }
-  return clean;
+  const shape = /^[A-Z]{2}\d{2}[A-Z0-9]{1,30}$/.test(clean);
+  const ok = shape && (Object.hasOwn(IBAN_LENGTHS, clean.slice(0, 2)) ? validateIban(clean).ok : ibanChecksumOk(clean));
+  return ok ? clean : bad("iban", `"${iban}" is not a valid IBAN.`, "Pass the IBAN, e.g. DE71110220330123456789.");
 };
 
 const oneLine = (field: string, value: string, max: number): string => {
@@ -54,7 +50,7 @@ const oneLine = (field: string, value: string, max: number): string => {
 const amountText = (amount: Cents): string => {
   assertCents(amount, "amount");
   if (amount < 1 || amount > MAX_AMOUNT_CENTS) bad("amount", "must be 0.01 to 999999999.99 EUR.", "Pass 1 to 99999999999 cents.");
-  return `EUR${Math.floor(amount / 100)}.${String(amount % 100).padStart(2, "0")}`;
+  return `EUR${decimalString(amount)}`;
 };
 
 const bicText = (bic: string | undefined, version: 1 | 2): string => {

@@ -122,7 +122,10 @@ export const removeItem = (cart: Cart, id: string): Cart => {
   return { lines: cart.lines.filter((line) => line.id !== id) };
 };
 
-/** Checks a cart that came from outside (cookie, database) against the same rules. Returns it, or throws. */
+/**
+ * Checks the shape of a stored cart against the same rules. Returns it, or throws. It cannot know your prices: for a cart
+ * that was in the browser use `repriceCart`.
+ */
 export const validateCart = (cart: Cart, options: CartOptions = {}): Cart => {
   const seen = new Set<string>();
   cart.lines.forEach((line) => {
@@ -137,14 +140,28 @@ export const validateCart = (cart: Cart, options: CartOptions = {}): Cart => {
   return cart;
 };
 
+/**
+ * The same cart with today's name, price and VAT rate of every item; only ids and quantities are kept. Use it for every
+ * cart that was outside your server (cookie, browser storage, request): its prices are whatever the visitor wrote there.
+ * `itemOf` looks an id up in YOUR catalog. Throws `cart_item_unknown` when it returns undefined.
+ */
+export const repriceCart = (cart: Cart, itemOf: (id: string) => CartItemInput | undefined, options: CartOptions = {}): Cart =>
+  validateCart({ lines: cart.lines.map(({ id, quantity }): CartLine => {
+    const item = itemOf(id) ?? cartError("cart_item_unknown", `${id} is not for sale.`, "Remove it from the cart.", { id });
+    return { ...item, id, quantity };
+  }) }, options);
+
 const rateOf = (line: CartLine, options: TotalsOptions): number => options.taxRateOf?.(line) ?? line.rateBp ?? 0;
 
 /**
  * Line and cart totals, gross with VAT split per line (same split as an invoice would use). Gross of a line is
- * `unitPrice * quantity`; cart gross, net and VAT are the sums of the lines. `byRate` is the VAT table.
+ * `unitPrice * quantity`; cart gross, net and VAT are the sums of the lines. `byRate` is the VAT table. A line with a
+ * negative or fractional quantity or price throws.
  */
 export const cartTotals = (cart: Cart, options: TotalsOptions = {}): CartTotals => {
   const lines = cart.lines.map((line): TotalLine => {
+    checkItem(line);
+    checkQuantity(line.id, line.quantity, {});
     const rateBp = rateOf(line, options);
     return { id: line.id, name: line.name, quantity: line.quantity, unitPrice: line.unitPrice, rateBp,
       ...splitGross(line.unitPrice * line.quantity, rateBp) };

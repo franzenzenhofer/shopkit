@@ -32,5 +32,6 @@ export * as seo from "./seo/index.ts";
 export * as shipping from "./shipping/index.ts";
 export * as store from "./store/index.ts";
 export * as tax from "./tax/index.ts";
+export * as time from "./time/index.ts";
 export * as vouchers from "./vouchers/index.ts";
 export { KitError, fail, isKitError } from "./errors/index.ts";

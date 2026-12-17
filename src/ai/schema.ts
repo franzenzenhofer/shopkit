@@ -25,6 +25,9 @@ export const assertSupportedSchema = (schema: unknown, path = "parameters"): voi
   for (const key of Object.keys(schema)) {
     if (!KEYWORDS.has(key)) unsupported(path, `keyword '${key}' is not supported.`);
   }
+  if (schema["additionalProperties"] !== undefined && typeof schema["additionalProperties"] !== "boolean") {
+    unsupported(path, "additionalProperties must be true or false.");
+  }
   if (isRecord(schema["properties"])) {
     Object.entries(schema["properties"]).forEach(([name, child]) => assertSupportedSchema(child, `${path}.${name}`));
   }
@@ -65,15 +68,19 @@ const rangeIssues = (schema: Schema, value: unknown, path: string): readonly str
   return out;
 };
 
+/** Own fields only: names every object inherits ("constructor", "toString") are neither given nor allowed. */
+const own = (record: Schema, name: string): unknown => (Object.hasOwn(record, name) ? record[name] : undefined);
+
 const objectIssues = (schema: Schema, value: Schema, path: string): readonly string[] => {
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
   const required = Array.isArray(schema["required"]) ? schema["required"] : [];
-  const missing = required.filter((name): name is string => typeof name === "string" && value[name] === undefined)
+  const missing = required.filter((name): name is string => typeof name === "string" && own(value, name) === undefined)
     .map((name) => `${path}.${name}: required`);
-  const extra = schema["additionalProperties"] === false
-    ? Object.keys(value).filter((key) => !(key in properties)).map((key) => `${path}.${key}: unknown property`) : [];
+  const closed = schema["additionalProperties"] === false;
+  const extra = Object.keys(value).filter((key) => key === "__proto__" || (closed && !Object.hasOwn(properties, key)))
+    .map((key) => `${path}.${key}: unknown property`);
   const nested = Object.entries(properties).flatMap(([name, child]) =>
-    value[name] === undefined ? [] : issuesOf(child, value[name], `${path}.${name}`));
+    own(value, name) === undefined ? [] : issuesOf(child, value[name], `${path}.${name}`));
   return [...missing, ...extra, ...nested];
 };
 
@@ -84,12 +91,12 @@ const issuesOf = (schema: unknown, value: unknown, path: string): readonly strin
   if (wrong !== undefined) return [wrong];
   const notInEnum = enumIssue(schema, value, path);
   if (notInEnum !== undefined) return [notInEnum];
-  const own = rangeIssues(schema, value, path);
-  if (type === "object" && isRecord(value)) return [...own, ...objectIssues(schema, value, path)];
+  const ranges = rangeIssues(schema, value, path);
+  if (type === "object" && isRecord(value)) return [...ranges, ...objectIssues(schema, value, path)];
   if (type === "array" && Array.isArray(value)) {
-    return [...own, ...value.flatMap((item, i) => issuesOf(schema["items"], item, `${path}[${i}]`))];
+    return [...ranges, ...value.flatMap((item, i) => issuesOf(schema["items"], item, `${path}[${i}]`))];
   }
-  return own;
+  return ranges;
 };
 
 /** All problems of `value` against `schema` as readable lines; empty = valid. Paths start at `arguments`. */

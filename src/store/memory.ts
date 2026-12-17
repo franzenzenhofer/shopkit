@@ -1,5 +1,5 @@
 import type { DocStore, ListOptions, ListPage, PutOptions, DeleteOptions, Versioned } from "./types.ts";
-import { assertExpectedVersion, conflict, listLimit, nextVersion } from "./types.ts";
+import { checkVersion, listLimit, nextVersion } from "./types.ts";
 
 /** In-process store for tests and demos. Documents are copied in and out (`structuredClone`), so callers never share state. */
 export const memoryStore = <T>(): DocStore<T> => {
@@ -16,11 +16,8 @@ export const memoryStore = <T>(): DocStore<T> => {
       return { doc: structuredClone(doc), version };
     },
     async delete(id, options?: DeleteOptions) {
-      assertExpectedVersion(options?.expectedVersion);
       const current = records.get(id);
-      if (options?.expectedVersion !== undefined && options.expectedVersion !== (current?.version ?? 0)) {
-        return conflict(id, options.expectedVersion, current?.version);
-      }
+      checkVersion(id, current?.version, options?.expectedVersion);
       return records.delete(id);
     },
     async list(options?: ListOptions): Promise<ListPage<T>> {

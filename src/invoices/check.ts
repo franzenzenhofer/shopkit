@@ -70,8 +70,6 @@ const fullIssues = (invoice: Invoice): readonly InvoiceIssue[] => [
   ...currencyIssues(invoice),
   ...(blank(invoice.seller.vatId) ? [issue("seller.vatId", "(1) Z 3 lit i",
     "The seller's VAT id is required when the seller makes supplies with a right to input tax deduction.")] : []),
-  ...(invoice.reverseCharge === true && invoice.totals.vat !== 0
-    ? [issue("reverseCharge", "(1a)", "Reverse charge: VAT must not be shown separately.")] : []),
 ];
 
 const commonIssues = (invoice: Invoice): readonly InvoiceIssue[] => [
@@ -79,6 +77,8 @@ const commonIssues = (invoice: Invoice): readonly InvoiceIssue[] => [
   ...(blank(invoice.number) ? [issue("number", "(1) Z 3 lit h", "The consecutive invoice number is missing.")] : []),
   ...(invoice.kind === "credit_note" && blank(invoice.creditedInvoiceNumber)
     ? [issue("creditedInvoiceNumber", "(2)", "A credit note must name the invoice it corrects.")] : []),
+  ...(invoice.reverseCharge === true && invoice.totals.vat !== 0
+    ? [issue("reverseCharge", "(1a)", "Reverse charge: VAT must not be shown separately.")] : []),
 ];
 
 /** Which rule set applies: the simplified invoice up to EUR 400 gross (EUR only) or for small businesses, else full. */

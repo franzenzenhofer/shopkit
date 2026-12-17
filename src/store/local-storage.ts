@@ -1,5 +1,5 @@
 import type { DocStore, ListOptions, ListPage, PutOptions, DeleteOptions, StoredItem, Versioned } from "./types.ts";
-import { assertExpectedVersion, conflict, decodeRecord, encodeRecord, listLimit, nextVersion } from "./types.ts";
+import { checkVersion, decodeRecord, encodeRecord, listLimit, nextVersion } from "./types.ts";
 
 /** The Web Storage shape (`localStorage`, `sessionStorage`). */
 export interface StorageLike {
@@ -43,11 +43,8 @@ export const localStorageStore = <T>(storage: StorageLike, options: LocalStorage
       return { doc, version };
     },
     async delete(id, deleteOptions?: DeleteOptions) {
-      assertExpectedVersion(deleteOptions?.expectedVersion);
       const current = read(id);
-      if (deleteOptions?.expectedVersion !== undefined && deleteOptions.expectedVersion !== (current?.version ?? 0)) {
-        return conflict(id, deleteOptions.expectedVersion, current?.version);
-      }
+      checkVersion(id, current?.version, deleteOptions?.expectedVersion);
       if (current === undefined) return false;
       storage.removeItem(base + id);
       return true;

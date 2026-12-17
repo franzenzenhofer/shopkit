@@ -20,16 +20,17 @@ const order = await readJson<{ email: string }>(request, { type: "object", requi
 return json({ id }, { status: 201 });
 ```
 
-## errorResponse(error) -> Response
-`KitError` -> its `status` and `{ error: { code, message, fix, details } }`. Anything else -> 500
-`internal_error` with a generic message (details are never leaked).
+## errorResponse(error, { report? }) -> Response
+A `KitError` about the visitor's request -> its `status` and `{ error: { code, message, fix, details } }`. Everything else
+(other exceptions, status 500 and above, errors marked `internal` such as answers of the payment service) -> a generic 5xx
+answer: visitors never see internal text. `report(error)` gets every hidden error, so write it to your log there.
 ```ts
-try { return await handle(request); } catch (error) { return errorResponse(error); }
+try { return await handle(request); } catch (error) { return errorResponse(error, { report: log }); }
 ```
 
 ## cors(response, { origins, request?, ... }) and preflight(request, options) -> Response | undefined
 `origins` is a list of exact origins or `"*"`. `cors` returns a copy of the response with `Access-Control-Allow-Origin`
-(and `Vary: Origin`) when the `request`'s `Origin` is allowed, otherwise the response unchanged. `preflight` answers an
+when the `request`'s `Origin` is allowed. With a list it always adds `Origin` to `Vary` and keeps what `Vary` already has. `preflight` answers an
 OPTIONS preflight with 204 (`methods`, `headers`, `maxAgeSeconds` optional) and returns `undefined` for every other request.
 ```ts
 const options = { origins: ["https://shop.example.com"] };
