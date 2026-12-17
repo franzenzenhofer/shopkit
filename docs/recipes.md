@@ -4,6 +4,8 @@ Short compositions for coding agents. They show how the modules fit together; th
 wording are yours. All amounts are integer cents. Every snippet is compiled from `docs/recipes-src/NN-*.ts`
 (`node scripts/check-recipes.mjs` keeps this file identical to those sources; `env` is your Worker/Node environment).
 
+Recipes 1, 2, 4, 5 and 9 share one order shape: `OrderState` (`status`, `total`, `refunded`) plus your own fields.
+
 ## 1. Cart to FranzPay checkout (any server: Workers, Node, Deno)
 ```ts
 import { addItem, cartTotals, emptyCart } from "@franzai/shopkit/cart";
@@ -17,12 +19,14 @@ export const startCheckout = async () => {
   const cart = addItem(emptyCart(), { id: "tea", name: "Green tea", unitPrice: 890, rateBp: 1000 }, 2);
   const totals = cartTotals(cart);
   const orderId = newId("ord");
-  const order = { orderId, lines: totals.lines, gross: totals.gross, status: "awaiting_payment" };
+  // the shape recipes 2, 4, 5 and 9 work on (an OrderState plus your own fields)
+  const order = { id: orderId, lines: totals.lines, total: totals.gross, refunded: 0, status: "awaiting_payment" as const };
   // save `order` in YOUR store first
   const session = await franzpay.createCheckoutSession({
     lineItems: cart.lines.map((l) => ({ name: l.name, unit_amount: l.unitPrice, quantity: l.quantity })),
     clientReferenceId: orderId,
-    successUrl: `https://shop.example.com/orders/${orderId}?from=pay`,
+    // FranzPay replaces {CHECKOUT_SESSION_ID}: the success page then knows which session to confirm (recipe 2)
+    successUrl: `https://shop.example.com/orders/${orderId}?session_id={CHECKOUT_SESSION_ID}`,
     cancelUrl: `https://shop.example.com/orders/${orderId}?from=cancel`,
     idempotencyKey: `checkout-${orderId}`,
   });
@@ -34,14 +38,22 @@ export const startCheckout = async () => {
 ## 2. Mark paid only after FranzPay confirms (success page AND webhook)
 ```ts
 import { confirmPayment, createFranzPay, verifyWebhook } from "@franzai/shopkit/franzpay";
-import { transition } from "@franzai/shopkit/orders";
+import { allowedEvents, transition } from "@franzai/shopkit/orders";
 import type { OrderState } from "@franzai/shopkit/orders";
 
 interface ShopOrder extends OrderState {
   readonly id: string;
+  readonly paymentId?: string | null;
 }
 
 const franzpay = createFranzPay({ secretKey: env.FRANZPAY_SECRET_KEY });
+
+/** Success page AND webhook end here. `order` is the one YOU loaded; save the result. Safe to run twice. */
+export const confirmAndPay = async (sessionId: string, order: ShopOrder): Promise<ShopOrder> => {
+  if (!allowedEvents(order).includes("pay")) return order; // already paid: a second delivery changes nothing
+  const session = await confirmPayment(franzpay, sessionId, { amount: order.total, reference: order.id }); // throws if not paid / wrong
+  return { ...transition(order, { type: "pay" }), paymentId: session.payment }; // recipe 5 needs paymentId for refunds
+};
 
 /** Webhook: verify the signature, then confirm with FranzPay itself. `order` is the one YOU loaded for this event. */
 export const onWebhook = async (request: Request, order: ShopOrder): Promise<ShopOrder> => {
@@ -50,10 +62,8 @@ export const onWebhook = async (request: Request, order: ShopOrder): Promise<Sho
     header: request.headers.get("FranzPay-Signature"),
     secret: env.FRANZPAY_WEBHOOK_SECRET,
   });
-  // event.data.object.id is the checkout session id; the session's client_reference_id is YOUR order id
-  await confirmPayment(franzpay, event.data.object.id, { amount: order.total, reference: order.id }); // throws if not paid / wrong
-  return transition(order, { type: "pay" }); // illegal transitions throw with a fix
-  // save the result; run this idempotently (the same session may arrive twice: webhook + success page)
+  if (event.type !== "checkout.session.completed") return order; // only this event carries a session id
+  return confirmAndPay(event.data.object.id, order);
 };
 ```
 
@@ -72,7 +82,7 @@ export const issued = event;
 ## 4. Bank transfer as a second payment method
 ```ts
 import { bankInstructions, matchTransfer, transferReference } from "@franzai/shopkit/bank-transfer";
-import { transition } from "@franzai/shopkit/orders";
+import { allowedEvents, transition } from "@franzai/shopkit/orders";
 import type { OrderState } from "@franzai/shopkit/orders";
 
 interface ShopOrder extends OrderState {
@@ -87,6 +97,7 @@ export const instructionsFor = (order: ShopOrder) =>
 // show/mail the instructions; when the transfer arrives an admin enters the amount received:
 
 export const onTransferReceived = (order: ShopOrder, received: number): ShopOrder => {
+  if (!allowedEvents(order).includes("pay")) return order; // already released: a second click changes nothing
   const match = matchTransfer(order.total, received); // { matches, difference }, exact cents
   return match.matches ? transition(order, { type: "pay" }) : order; // else show match.difference to the admin
 };
@@ -109,9 +120,9 @@ const franzpay = createFranzPay({ secretKey: env.FRANZPAY_SECRET_KEY });
 export const refundOrder = async (order: ShopOrder, requested: number): Promise<ShopOrder> => {
   if (!canRefund(order)) return order;
   const amount = Math.min(requested, refundableAmount(order));
-  await franzpay.createRefund({
-    payment: order.paymentId, amount, reason: "requested_by_customer", idempotencyKey: `refund-${order.id}-${amount}`,
-  });
+  // `refunded` is part of the key: a retry stays one refund, a second refund of the same amount is a new one
+  const idempotencyKey = `refund-${order.id}-${order.refunded}-${amount}`;
+  await franzpay.createRefund({ payment: order.paymentId, amount, reason: "requested_by_customer", idempotencyKey });
   return transition(order, { type: "refund", amount }); // partially_refunded or refunded
 };
 ```

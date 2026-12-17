@@ -51,8 +51,8 @@ makes absence a 400. Invalid keys are 400 `http_idempotency_key_invalid`.
 
 ## franzpayWebhookHandler({ secret, onEvent, now?, toleranceSeconds?, maxBytes? }) -> (request) => Promise<Response>
 POST handler for a FranzPay webhook endpoint. Reads the raw body, verifies `FranzPay-Signature` and age with
-`franzpay.verifyWebhook`, awaits `onEvent(event)` and answers `200 { received: true }`. Bad signature / body = 400
-(not retried), other methods = 405, an exception in `onEvent` = 500 (FranzPay retries). Make `onEvent` idempotent: the same event can arrive twice.
+`franzpay.verifyWebhook`, awaits `onEvent(event)` and answers `200 { received: true }`. Bad signature / body = 400, other methods = 405, a `KitError` thrown in
+`onEvent` = its own status, any other exception = 500. FranzPay retries every answer that is not 2xx, up to 3 times. Make `onEvent` idempotent: the same event can arrive twice.
 ```ts
 export default { fetch: franzpayWebhookHandler({ secret: env.WHSEC, onEvent: async (event) => { await markPaid(event); } }) };
 ```

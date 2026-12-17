@@ -3,6 +3,7 @@ import type {
 } from "./types.ts";
 
 const PAID_STATUSES: ReadonlySet<string> = new Set(["paid", "fulfilled", "partially_refunded", "refunded"]);
+const UNPAID_STATUSES: ReadonlySet<string> = new Set(["pending", "awaiting_payment"]);
 const SEVERITY: Readonly<Record<FindingKind, Severity>> = {
   paid_not_fulfilled: "high", payment_without_order: "high", order_paid_without_payment: "high",
   amount_mismatch: "high", double_payment: "high", refund_mismatch: "medium", stale_pending: "low",
@@ -55,10 +56,10 @@ const primaryFindings = (order: OrderRecord, payment: PaymentRecord, refunds: re
   if (payment.amount !== order.gross) {
     found.push(finding({ ...base, kind: "amount_mismatch", action: "investigate", expected: order.gross,
       actual: payment.amount, detail: `Order total ${order.gross} but payment ${payment.id} is ${payment.amount}.` }));
-  } else if (order.status === "pending") {
+  } else if (UNPAID_STATUSES.has(order.status)) {
     found.push(finding({ ...base, kind: "paid_not_fulfilled", action: "refulfil", expected: order.gross,
       actual: payment.amount, detail: `Payment ${payment.id} is received but the order is still pending.` }));
-  } else if (order.status === "expired" || order.status === "failed") {
+  } else if (!PAID_STATUSES.has(order.status)) {
     found.push(finding({ ...base, kind: "paid_not_fulfilled", action: "investigate", expected: order.gross,
       actual: payment.amount, detail: `Payment ${payment.id} is received but the order is '${order.status}'.` }));
   }
@@ -92,7 +93,7 @@ const missingPayment = (order: OrderRecord): Finding =>
 
 const withoutPayments = (order: OrderRecord, options: ReconcileOptions): Finding[] => {
   if (PAID_STATUSES.has(order.status)) return [missingPayment(order)];
-  if (order.status !== "pending" || options.now - order.created <= options.staleAfterSeconds) return [];
+  if (!UNPAID_STATUSES.has(order.status) || options.now - order.created <= options.staleAfterSeconds) return [];
   const hours = Math.floor((options.now - order.created) / 3600);
   return [finding({ kind: "stale_pending", action: "expire_order", orderId: order.id, sessionId: order.sessionId,
     expected: order.gross, actual: 0, detail: `Order ${order.id} has been pending for ${hours} hours without a payment.` })];
@@ -103,7 +104,7 @@ const isManual = (order: OrderRecord, options: ReconcileOptions): boolean =>
 
 /** Bank transfers are settled by hand: only a pending one past its due date is reported, never auto-cancelled. */
 const bankTransferFindings = (order: OrderRecord, options: ReconcileOptions): Finding[] => {
-  if (order.status !== "pending" || options.now - order.created <= options.bankTransferDueSeconds) return [];
+  if (!UNPAID_STATUSES.has(order.status) || options.now - order.created <= options.bankTransferDueSeconds) return [];
   const days = Math.floor((options.now - order.created) / 86_400);
   return [finding({ kind: "overdue_bank_transfer", action: "remind_or_cancel", orderId: order.id, expected: order.gross,
     actual: 0, detail: `Bank transfer order ${order.id} has been unpaid for ${days} days.` })];

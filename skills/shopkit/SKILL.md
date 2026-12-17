@@ -5,7 +5,8 @@ description: Build an online shop with @franzai/shopkit: carts, VAT, vouchers, o
 
 # Building a shop with @franzai/shopkit
 
-1. Install: `npm install @franzai/shopkit` from the tarball or GitHub release the user names (never invent a source).
+1. Install (not on the npm registry): `npm install --allow-remote=all https://github.com/franzenzenhofer/shopkit/releases/latest/download/shopkit.tgz`,
+   or a local copy of `shopkit.tgz`. The project needs `"type": "module"` in `package.json`.
 2. Read `node_modules/@franzai/shopkit/docs/llms.md` once, then `docs/recipes.md`. Use the exact signatures there.
 3. Set up payments: `npx shopkit franzpay-setup --name "<shop name>"` (writes test keys to `.env`), then
    `npx shopkit doctor`. Make sure `.env` is in `.gitignore`. Never print or commit keys.

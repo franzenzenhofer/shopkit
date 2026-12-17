@@ -20,6 +20,18 @@ describe("reconcile", () => {
     const [f] = reconcile([payment()], [order({ status: "pending" })], [], options);
     expect(f).toMatchObject({ kind: "paid_not_fulfilled", severity: "high", action: "refulfil", orderId: "o1" });
   });
+  it("treats awaiting_payment of the orders module like pending", () => {
+    const [missed] = reconcile([payment()], [order({ status: "awaiting_payment" })], [], options);
+    expect(missed).toMatchObject({ kind: "paid_not_fulfilled", action: "refulfil" });
+    const [stale] = reconcile([], [order({ status: "awaiting_payment", created: NOW - 2 * 86_400 })], [], options);
+    expect(stale).toMatchObject({ kind: "stale_pending" });
+    const [manual] = reconcile([], [order({ status: "awaiting_payment", paymentMethod: "bank_transfer", created: NOW - 15 * 86_400 })], [], options);
+    expect(manual).toMatchObject({ kind: "overdue_bank_transfer" });
+  });
+  it("money for a cancelled order is investigated", () => {
+    const [f] = reconcile([payment()], [order({ status: "cancelled" })], [], options);
+    expect(f).toMatchObject({ kind: "paid_not_fulfilled", action: "investigate" });
+  });
   it("payment without any order", () => {
     const [f] = reconcile([payment({ id: "p9", sessionId: "zz", orderRef: null })], [], [], options);
     expect(f).toMatchObject({ kind: "payment_without_order", paymentIds: ["p9"], actualAmount: 2500 });

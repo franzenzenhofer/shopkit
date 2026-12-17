@@ -1,10 +1,11 @@
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["node_modules", "dist", "dist-cli", "trash", "scripts/*.mjs"] },
+  { ignores: ["node_modules", "dist", "dist-cli", "trash", ".claude", "scripts/*.mjs"] },
   ...tseslint.configs.recommended,
   {
     files: ["**/*.ts"],
+    languageOptions: { parserOptions: { tsconfigRootDir: import.meta.dirname } },
     rules: {
       "max-lines": ["error", { max: 220, skipBlankLines: true, skipComments: true }],
       "max-params": ["error", 4],

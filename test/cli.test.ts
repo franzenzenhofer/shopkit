@@ -35,17 +35,29 @@ afterAll(() => {
 
 describe("shopkit CLI (live FranzPay, child process)", () => {
   it("franzpay-setup writes the env file, prints no secrets, then refuses to overwrite", async () => {
-    const first = await shopkit(["franzpay-setup", "--name", "CLI Shop", "--webhook-url", "https://example.com/hook", "--env", ".env"]);
+    const local = await shopkit(["franzpay-setup", "--name", "CLI Shop", "--webhook-url", "http://127.0.0.1:3000/hook", "--env", ".env"]);
+    expect(local.code).toBe(1);
+    expect(local.stdout).toContain("must be a public https address");
+    expect(existsSync(join(dir, ".env"))).toBe(false);
+
+    const first = await shopkit(["franzpay-setup", "--name", "CLI Shop", "--env", ".env"]);
     expect(first.code).toBe(0);
+    const polling = await shopkit(["doctor", "--env", ".env"]);
+    expect(polling.stdout).toContain("OK   FRANZPAY_WEBHOOK_SECRET not set");
+    expect(polling.code).toBe(0);
+
+    const hook = await shopkit(["franzpay-setup", "--name", "CLI Shop", "--webhook-url", "https://example.com/hook", "--env", ".env"]);
+    expect(hook.code).toBe(0);
+    expect(hook.stdout).toContain("existing account kept");
     const content = readFileSync(join(dir, ".env"), "utf8");
     for (const key of ["FRANZPAY_SECRET_KEY", "FRANZPAY_PUBLISHABLE_KEY", "FRANZPAY_WEBHOOK_SECRET",
       "FRANZPAY_TEST_CARD_NUMBER", "FRANZPAY_TEST_CARD_EXP", "FRANZPAY_TEST_CARD_CVC"]) {
       expect(content).toContain(`${key}=`);
-      expect(first.stdout).toContain(key);
+      expect(first.stdout + hook.stdout).toContain(key);
     }
     const secret = /FRANZPAY_SECRET_KEY=(\S+)/.exec(content)?.[1] ?? "";
     expect(secret).toMatch(/^sk_/);
-    expect(first.stdout + first.stderr).not.toContain(secret);
+    expect(first.stdout + first.stderr + hook.stdout + hook.stderr).not.toContain(secret);
     expect(first.stdout).toContain("written to .env:");
 
     const before = content;

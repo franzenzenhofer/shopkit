@@ -52,8 +52,10 @@ export const runDoctor = async (flags: DoctorFlags, processEnv: NodeJS.ProcessEn
   };
   const checks: Check[] = [checkNode(nodeVersion), await checkFranzPay(get("FRANZPAY_SECRET_KEY"), flags["api-base"])];
   const secret = get("FRANZPAY_WEBHOOK_SECRET");
-  checks.push(result(secret?.startsWith("whsec_") === true, "FRANZPAY_WEBHOOK_SECRET is set (whsec_...)",
-    "run: shopkit franzpay-setup --name \"My Shop\" --webhook-url https://your-public-address.example/franzpay/webhook"));
+  checks.push(secret === undefined
+    ? { ok: true, line: "OK   FRANZPAY_WEBHOOK_SECRET not set (optional: without a webhook, confirm on the success page and poll listEvents)" }
+    : result(secret.startsWith("whsec_"), "FRANZPAY_WEBHOOK_SECRET looks right (whsec_...)",
+      "remove the line, then run: shopkit franzpay-setup --name \"My Shop\" --webhook-url https://your-public-address.example/franzpay/webhook"));
   const openRouter = get("OPENROUTER_API_KEY");
   checks.push(openRouter === undefined
     ? { ok: true, line: "OK   OPENROUTER_API_KEY not set (optional, only for the ai module)" }

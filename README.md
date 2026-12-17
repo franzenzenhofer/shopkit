@@ -10,7 +10,8 @@ FranzPay (https://franzpay.franzai.com) is a play-money payment provider. It mov
 ## Install
 shopkit is not on npm. Install it from the GitHub release:
 ```
-npm install https://github.com/franzenzenhofer/shopkit/releases/latest/download/shopkit.tgz
+npm pkg set type=module   # the kit is ES modules only
+npm install --allow-remote=all https://github.com/franzenzenhofer/shopkit/releases/latest/download/shopkit.tgz
 ```
 Import one module by subpath, or several as namespaces:
 ```ts
@@ -43,10 +44,11 @@ npx shopkit doctor
 ```
 `franzpay-setup` signs up a "(Test)" merchant and a test buyer and appends the keys and the buyer's play card to
 `.env` (secrets are never printed). `doctor` checks Node, your FranzPay key, the webhook secret and, if set,
-`OPENROUTER_API_KEY`. FranzPay allows about 40 signups per hour per IP address. Details: `cli/README.md`.
+`OPENROUTER_API_KEY`. FranzPay allows about 40 signups per hour per IP address. `franzpay-setup` with `--webhook-url` on an
+existing `.env` only adds the webhook.
 
 ## Modules
-Each folder in `src/` has its own README with every export and an example.
+Every export with an example: `docs/llms.md` (in the package too).
 
 **Money and tax**
 - `money`: integer cents, formatting and parsing.

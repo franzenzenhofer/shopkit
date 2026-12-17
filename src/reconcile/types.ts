@@ -1,3 +1,5 @@
+import type { OrderStatus } from "../orders/index.ts";
+
 /** A payment received at the payment provider. Provider-neutral; amounts are integer cents. */
 export interface PaymentRecord {
   readonly id: string;
@@ -15,7 +17,8 @@ export interface PaymentRecord {
 /** One order as far as reconciliation needs it. */
 export interface OrderRecord {
   readonly id: string;
-  readonly status: "pending" | "paid" | "fulfilled" | "partially_refunded" | "refunded" | "expired" | "failed";
+  /** Any status of the orders module, or your own `expired` and `failed`. */
+  readonly status: OrderStatus | "expired" | "failed";
   readonly gross: number;
   readonly sessionId: string | null;
   readonly paymentId: string | null;

@@ -6,7 +6,9 @@ webhook signatures, raw emails, retries, CSV exports, AI tools). It contains NO 
 framework, NO database and NO shop flow: the shop, its look, its data model and its wording are yours to design.
 
 ## Install and import
-- Install the tarball you were given: `npm install /path/to/franzai-shopkit-0.1.0.tgz`.
+- Install: `npm install --allow-remote=all https://github.com/franzenzenhofer/shopkit/releases/latest/download/shopkit.tgz`
+  (npm 12 refuses URL installs without the flag: `EALLOWREMOTE`), or a local copy: `npm install ./shopkit.tgz`.
+- ES modules only: the project needs `"type": "module"` in `package.json` (`npm pkg set type=module`).
 - Import one module by subpath: `import { splitGross } from "@franzai/shopkit/tax";`
   or several as namespaces: `import { money, cart, franzpay } from "@franzai/shopkit";`
 - Runs unchanged in Node 20+, Cloudflare Workers, Deno and the browser. Zero runtime dependencies.
@@ -26,6 +28,11 @@ provider. The safe pattern, all in module `franzpay`:
 2. Send the buyer to `session.url`.
 3. When the buyer comes back, or a webhook arrives (`verifyWebhook`), call `confirmPayment` (it re-fetches the session
    with your secret key and checks paid, amount and reference). Only then mark the order paid. Never trust the redirect.
+
+FranzPay limits that your checkout must respect: every line has `unit_amount` of at least 1 cent (an order discounted
+to 0 needs no payment: mark it paid yourself, never open a session), at most 20 lines, line names up to 120 characters,
+quantity 1 to 100, at most 1,000,000 cents in total. A discount lowers the line amounts you send, there is no discount field.
+Put `{CHECKOUT_SESSION_ID}` into `successUrl`: FranzPay fills in the session id for `confirmPayment`.
 
 ## How to use this guide
 Each section below is one module: what it is for, every export, short examples. Compose them in your own code.
@@ -826,8 +833,8 @@ makes absence a 400. Invalid keys are 400 `http_idempotency_key_invalid`.
 
 ### franzpayWebhookHandler({ secret, onEvent, now?, toleranceSeconds?, maxBytes? }) -> (request) => Promise<Response>
 POST handler for a FranzPay webhook endpoint. Reads the raw body, verifies `FranzPay-Signature` and age with
-`franzpay.verifyWebhook`, awaits `onEvent(event)` and answers `200 { received: true }`. Bad signature / body = 400
-(not retried), other methods = 405, an exception in `onEvent` = 500 (FranzPay retries). Make `onEvent` idempotent: the same event can arrive twice.
+`franzpay.verifyWebhook`, awaits `onEvent(event)` and answers `200 { received: true }`. Bad signature / body = 400, other methods = 405, a `KitError` thrown in
+`onEvent` = its own status, any other exception = 500. FranzPay retries every answer that is not 2xx, up to 3 times. Make `onEvent` idempotent: the same event can arrive twice.
 ```ts
 export default { fetch: franzpayWebhookHandler({ secret: env.WHSEC, onEvent: async (event) => { await markPaid(event); } }) };
 ```
